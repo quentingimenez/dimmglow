@@ -61,12 +61,58 @@ impl std::error::Error for BusError {}
 pub trait SmBus {
     fn read_byte(&mut self, address: Address) -> Result<u8, BusError>;
     fn read_byte_data(&mut self, address: Address, command: u8) -> Result<u8, BusError>;
+    fn write_byte_data(&mut self, address: Address, command: u8, value: u8)
+    -> Result<(), BusError>;
     fn write_word_data(
         &mut self,
         address: Address,
         command: u8,
         value: u16,
     ) -> Result<(), BusError>;
+    /// Writes a block of 1 to 32 bytes.
+    fn write_block_data(
+        &mut self,
+        address: Address,
+        command: u8,
+        data: &[u8],
+    ) -> Result<(), BusError>;
+}
+
+impl<T: SmBus> SmBus for &mut T {
+    fn read_byte(&mut self, address: Address) -> Result<u8, BusError> {
+        (**self).read_byte(address)
+    }
+
+    fn read_byte_data(&mut self, address: Address, command: u8) -> Result<u8, BusError> {
+        (**self).read_byte_data(address, command)
+    }
+
+    fn write_byte_data(
+        &mut self,
+        address: Address,
+        command: u8,
+        value: u8,
+    ) -> Result<(), BusError> {
+        (**self).write_byte_data(address, command, value)
+    }
+
+    fn write_word_data(
+        &mut self,
+        address: Address,
+        command: u8,
+        value: u16,
+    ) -> Result<(), BusError> {
+        (**self).write_word_data(address, command, value)
+    }
+
+    fn write_block_data(
+        &mut self,
+        address: Address,
+        command: u8,
+        data: &[u8],
+    ) -> Result<(), BusError> {
+        (**self).write_block_data(address, command, data)
+    }
 }
 
 /// A bus shared with other programs, which has to be locked for each group of transfers.

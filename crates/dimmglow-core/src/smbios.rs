@@ -8,7 +8,8 @@ const HEADER_LENGTH: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryModule {
-    /// The slot, as the firmware names it.
+    /// The bank and the slot, as the firmware names them.
+    pub bank: String,
     pub slot: String,
     pub manufacturer: String,
     pub part_number: String,
@@ -77,6 +78,7 @@ impl Structure<'_> {
             return None;
         }
         Some(MemoryModule {
+            bank: self.string(0x11)?,
             slot: self.string(0x10)?,
             manufacturer: self.string(0x17)?,
             part_number: self.string(0x1A)?,
@@ -111,9 +113,10 @@ mod tests {
         formatted[1] = 0x28;
         formatted[0x0C..0x0E].copy_from_slice(&size.to_le_bytes());
         formatted[0x10] = 1;
+        formatted[0x11] = 4;
         formatted[0x17] = 2;
         formatted[0x1A] = 3;
-        for string in strings {
+        for string in strings.into_iter().chain(["BANK 0"]) {
             formatted.extend_from_slice(string.as_bytes());
             formatted.push(0);
         }
@@ -128,6 +131,7 @@ mod tests {
 
     fn module(manufacturer: &str) -> MemoryModule {
         MemoryModule {
+            bank: "BANK 0".into(),
             slot: "DIMM 1".into(),
             manufacturer: manufacturer.into(),
             part_number: "F5-6000J3038F16G".into(),
@@ -145,6 +149,7 @@ mod tests {
         ]
         .concat();
         let other = MemoryModule {
+            bank: "BANK 0".into(),
             slot: "DIMM 4".into(),
             manufacturer: "Other".into(),
             part_number: "Y".into(),
@@ -195,6 +200,7 @@ mod tests {
         #[test]
         fn any_table_is_read_without_panic(table in proptest::collection::vec(any::<u8>(), 0..512)) {
             for module in memory_modules(&table) {
+                prop_assert!(!module.bank.contains(|c: char| c.is_control()));
                 prop_assert!(!module.slot.contains(|c: char| c.is_control()));
                 prop_assert!(!module.manufacturer.contains(|c: char| c.is_control()));
                 prop_assert!(!module.part_number.contains(|c: char| c.is_control()));
