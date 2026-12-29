@@ -1,4 +1,6 @@
-//! `cargo xtask verify` runs exactly what the CI runs.
+//! `cargo xtask verify` runs exactly what the CI runs, `cargo xtask package` makes the archives.
+
+mod package;
 
 use std::process::{Command, ExitCode};
 
@@ -25,10 +27,24 @@ const VERIFY: [&[&str]; 5] = [
 ];
 
 fn main() -> ExitCode {
-    if std::env::args().skip(1).ne(["verify".to_owned()]) {
-        eprintln!("usage: cargo xtask verify");
-        return ExitCode::FAILURE;
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.join(" ").as_str() {
+        "verify" => verify(),
+        "package" => match package::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("error: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            eprintln!("usage: cargo xtask <verify|package>");
+            ExitCode::FAILURE
+        }
     }
+}
+
+fn verify() -> ExitCode {
     for arguments in VERIFY {
         println!("> cargo {}", arguments.join(" "));
         let succeeded = Command::new("cargo")

@@ -3,18 +3,51 @@
 Lighting of G.SKILL memory with ENE controllers, for Windows and Linux: no resident program for the
 effects that the memory plays by itself, no endless log, no leaked handle.
 
-> **Early development.** Only `dimmglow status` exists, on Windows. It shows the memory modules and
-> their lighting controllers, and changes no setting.
+> **Early development.** Only the command line exists, for the effects that the memory plays by
+> itself. The Linux side has not been tried on real memory yet.
 
 DimmGlow is not affiliated with G.SKILL.
 
-## Use
+## Install
 
-On Windows, install [PawnIO](https://pawnio.eu), then in a terminal opened as administrator:
+Download the archive for your system from the
+[releases](https://github.com/quentingimenez/dimmglow/releases) and unpack it: there is no installer.
+`SHA256SUMS`, next to the archives, lets you check the download.
+
+**Windows 10 and 11.** Install [PawnIO](https://pawnio.eu) 2.2.0 or later, then open the terminal as
+administrator. Windows may warn about an unknown publisher, because the program is not signed. Some
+anti-cheat programs are reported to refuse PawnIO: a stored effect stays without it, so PawnIO can be
+removed once the lighting is set.
+
+**Linux, x86-64.** The program is static, so it does not depend on the distribution. Load the
+`i2c-dev` module with `sudo modprobe i2c-dev`, and put `sudo` before the commands. The driver of the
+bus, `i2c-piix4` for AMD or `i2c-i801` for Intel, usually loads by itself.
+
+## Use
 
 ```text
 dimmglow status
+dimmglow chip static ff0000
+dimmglow chip rainbow --speed slow --reverse
+dimmglow off
 ```
+
+`dimmglow status` changes no setting. The other commands store the effect in the memory, which then
+plays it by itself. Add `--temporary` to try an effect without storing it, and `--only 0x70` to
+change a single module.
+
+Close any other program that controls the lighting of the memory: DimmGlow says when a setting did
+not stay, and then stores nothing.
+
+## Tested memory
+
+| Part number | Controller | LEDs | System |
+|---|---|---|---|
+| F5-6000J3038F16G | AUDA0-E6K5-0101 | 8 | Windows 11, AMD X670E |
+
+For any other memory, DimmGlow asks for `--accept-untested` before it changes the lighting. Start
+with `--only 0x70 --temporary`, then
+[tell how it went](https://github.com/quentingimenez/dimmglow/issues/new?template=memory.yml).
 
 ## Safety
 
@@ -25,7 +58,10 @@ A write to one of those can leave a module unusable. DimmGlow therefore:
 - leaves the bus alone when the machine reports no G.SKILL memory;
 - writes nothing to a chip that has not shown the signature of an ENE controller. Reading a register
   of such a chip then takes a write to its register pointer, which changes no setting;
-- shares the bus with other hardware tools through the usual Windows mutex.
+- only changes the lighting of controllers that it knows by name, and reads the settings back before
+  it stores them;
+- shares the bus with other hardware tools through the usual Windows mutex. Linux has no such
+  convention: there, only DimmGlow itself and the drivers of the kernel are kept apart.
 
 This comes without any warranty: see the licence.
 
@@ -37,6 +73,7 @@ cargo xtask verify
 ```
 
 `cargo xtask verify` runs the checks of the CI. It needs `cargo-nextest` and `cargo-deny`.
+`cargo xtask package` makes the archive of a release. See [CONTRIBUTING](CONTRIBUTING.md).
 
 With PawnIO and as administrator, `cargo test -p dimmglow-windows -- --ignored` also checks that the
 real driver leaves no handle open.
@@ -44,5 +81,6 @@ real driver leaves no handle open.
 ## Licence
 
 GPL-3.0-or-later. The PawnIO modules in `crates/dimmglow-windows/modules` keep their own licence,
-LGPL-2.1-or-later. [OpenRGB](https://openrgb.org) documented the ENE registers; none of its code is
+LGPL-2.1-or-later. The archives list the libraries that the program contains, with their licences.
+[OpenRGB](https://openrgb.org) documented the ENE registers; none of its code is
 used here.
