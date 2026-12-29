@@ -1,8 +1,5 @@
 //! Command line of DimmGlow.
 
-// Linux has no access to the bus yet: only the tests use most of the code there.
-#![cfg_attr(not(windows), allow(dead_code))]
-
 mod chip;
 mod kit;
 mod status;
@@ -76,10 +73,11 @@ fn run(command: Command) -> Result<String, Box<dyn Error>> {
     command.check()?.run(&memory_modules(), WindowsBus::open)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn run(command: Command) -> Result<String, Box<dyn Error>> {
-    command.check()?;
-    Err("this system is not supported yet".into())
+    use dimmglow_linux::{LinuxBus, memory_modules};
+
+    command.check()?.run(&memory_modules()?, LinuxBus::open)
 }
 
 fn main() -> ExitCode {
