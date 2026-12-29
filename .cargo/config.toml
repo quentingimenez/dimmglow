@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --package xtask --locked --quiet --"
+
+# The Visual C++ runtime is not on every Windows: the program carries it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

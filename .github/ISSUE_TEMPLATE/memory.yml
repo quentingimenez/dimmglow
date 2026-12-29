@@ -1,0 +1,55 @@
+name: My memory works / does not work
+description: Tell how DimmGlow behaves with your kit, so that others know
+title: "Memory: "
+labels: [memory]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `dimmglow status` changes no setting. If your memory is not on the tested list, the other
+        commands ask for `--accept-untested`: add `--only 0x70 --temporary` first, so that one
+        module changes and forgets it without power.
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - The lighting did what I asked
+        - Some effects are wrong
+        - The lighting did not change
+        - DimmGlow refused or failed
+        - I only ran `dimmglow status`
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: What `dimmglow status` prints
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: commands
+    attributes:
+      label: The commands you ran, what they printed and what you saw
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11 25H2, or Fedora 43 with Linux 6.17
+    validations:
+      required: true
+  - type: input
+    id: motherboard
+    attributes:
+      label: Motherboard and processor
+      placeholder: ASUS ROG STRIX X670E-E, Ryzen 7 9800X3D
+    validations:
+      required: true
+  - type: input
+    id: others
+    attributes:
+      label: Other lighting programs that were running
+      placeholder: Armoury Crate, iCUE, OpenRGB, the G.SKILL tool

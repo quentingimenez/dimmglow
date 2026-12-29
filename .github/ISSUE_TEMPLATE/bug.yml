@@ -1,0 +1,23 @@
+name: Something else is wrong
+description: A crash, a wrong message, a problem with the installation
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you did, what you expected and what happened
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: What `dimmglow --version` prints
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11 25H2, or Fedora 43 with Linux 6.17
+    validations:
+      required: true
