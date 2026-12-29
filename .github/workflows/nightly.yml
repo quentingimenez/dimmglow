@@ -1,0 +1,30 @@
+name: nightly
+
+# Fuzzes what reads data from outside. A crash becomes a test of its crate.
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Same versions as .devcontainer/Dockerfile.
+      - run: rustup toolchain install nightly-2026-12-15 --profile minimal
+      - run: cargo install --locked cargo-fuzz@0.13.2
+      - run: cargo +nightly-2026-12-15 fuzz run smbios -- -max_total_time=120
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: fuzz/artifacts/
+          if-no-files-found: ignore

@@ -1,0 +1,23 @@
+# A workspace of its own, because libFuzzer needs a nightly toolchain on Linux.
+[package]
+name = "dimmglow-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+dimmglow-core = { path = "../crates/dimmglow-core" }
+
+[[bin]]
+name = "smbios"
+path = "fuzz_targets/smbios.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
