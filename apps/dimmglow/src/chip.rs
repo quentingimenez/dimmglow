@@ -1,22 +1,21 @@
 //! `dimmglow chip` and `dimmglow off`: effects that the memory plays by itself.
 
 use std::error::Error;
-use std::fmt::Write;
-use std::thread;
 use std::time::Duration;
 
 use clap::builder::PossibleValue;
 use clap::{Args, ValueEnum};
 use dimmglow_core::bus::{Address, Bus};
 use dimmglow_core::effect::{Color, Effect, EffectError, Mode, Speed};
-use dimmglow_core::ene::{Controller, Probe, Storage, apply, confirm, scan};
+use dimmglow_core::ene::{Controller, Storage};
+use dimmglow_core::session::{ChangeError, change};
 
 #[derive(Args)]
 pub struct ChipArgs {
     /// The effect to play
     #[arg(value_enum)]
     mode: ModeArg,
-    /// One colour for all LEDs, or one per LED, such as ff8000
+    /// One colour for all LEDs, or one per LED from the top, such as ff8000
     colors: Vec<Color>,
     #[arg(long, value_enum)]
     speed: Option<SpeedArg>,
@@ -103,9 +102,6 @@ impl ChipArgs {
     }
 }
 
-/// How long a program that controls the lighting too has to show up.
-pub const SETTLE: Duration = Duration::from_secs(1);
-
 /// Applies the effect to the chosen modules, and tells which ones changed.
 ///
 /// Nothing is stored before every module took the effect and kept it for `settle`.
@@ -120,32 +116,34 @@ pub fn run(
     } else {
         Storage::Stored
     };
-    let controllers: Vec<Controller> = scan(bus)?
-        .found
-        .into_iter()
-        .filter(|&(address, _)| target.only.is_none_or(|only| only == address))
-        .filter_map(|(_, probe)| match probe {
-            Probe::Ene(controller) => Some(controller),
-            Probe::Empty | Probe::Other => None,
-        })
-        .collect();
-    if controllers.is_empty() {
-        return Err("no lighting controller to change, see `dimmglow status`".into());
+    let choose = |controller: &Controller| {
+        target
+            .only
+            .is_none_or(|only| only == controller.address)
+            .then(|| effect.clone())
+    };
+    let report = |done: &[Address]| -> String {
+        let name = effect.mode().name();
+        done.iter()
+            .map(|address| format!("{address}: {name}\n"))
+            .collect()
+    };
+    match change(bus, choose, storage, settle) {
+        Ok(done) => {
+            let done: Vec<Address> = done.iter().map(|changed| changed.address).collect();
+            Ok(report(&done))
+        }
+        Err(ChangeError::Nothing) => {
+            Err("no lighting controller to change, see `dimmglow status`".into())
+        }
+        Err(error) => {
+            let done = match &error {
+                ChangeError::Module { done, .. } => report(done),
+                _ => String::new(),
+            };
+            Err(format!("{done}{error}").into())
+        }
     }
-
-    for controller in &controllers {
-        apply(bus, controller, effect)
-            .map_err(|error| format!("{}: {error}", controller.address))?;
-    }
-    thread::sleep(settle);
-    let mut report = String::new();
-    for controller in &controllers {
-        let address = controller.address;
-        confirm(bus, controller, effect, storage)
-            .map_err(|error| format!("{report}{address}: {error}"))?;
-        writeln!(report, "{address}: {}", effect.mode().name())?;
-    }
-    Ok(report)
 }
 
 #[cfg(test)]
@@ -282,6 +280,17 @@ mod tests {
             "{error}"
         );
         assert!(bus.chips.values().all(|chip| chip.saves() == 0));
+    }
+
+    #[test]
+    fn a_late_refusal_comes_after_the_modules_that_changed() {
+        let mut bus = two_modules();
+        bus.chips.get_mut(&at(0x72)).unwrap().rival = Some((0x8021, 5));
+        let error = run_line(&mut bus, "static ff0000").unwrap_err();
+        assert!(
+            error.starts_with("0x70: static\n0x72: the settings did not stay"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -20,6 +20,14 @@ const TARGET: &str = if cfg!(windows) {
     "x86_64-unknown-linux-musl"
 };
 
+/// What the archive contains. The window needs libraries of the Linux desktop, which a static
+/// program cannot use: it takes a package of its own there.
+const PROGRAMS: &[&str] = if cfg!(windows) {
+    &["dimmglow", "dimmglow-ui"]
+} else {
+    &["dimmglow"]
+};
+
 const DOCUMENTS: [&str; 3] = ["README.md", "CHANGELOG.md", "LICENSE"];
 /// The PawnIO modules inside the Windows program have a licence of their own.
 const PAWNIO_DOCUMENTS: [&str; 2] = ["README.md", "COPYING.LGPL-2.1"];
@@ -29,24 +37,24 @@ pub fn run() -> Result<()> {
         .parent()
         .ok_or("xtask is not in the workspace")?;
     call(Command::new("rustup").args(["target", "add", TARGET]))?;
-    let build = [
-        "build",
-        "--release",
-        "--locked",
-        "--package",
-        "dimmglow",
-        "--target",
-        TARGET,
-    ];
-    call(Command::new("cargo").args(build).current_dir(root))?;
+    let build = ["build", "--release", "--locked", "--target", TARGET];
+    let packages = PROGRAMS.iter().flat_map(|name| ["--package", name]);
+    call(
+        Command::new("cargo")
+            .args(build)
+            .args(packages)
+            .current_dir(root),
+    )?;
 
-    let program = format!("dimmglow{}", env::consts::EXE_SUFFIX);
-    let built = root
-        .join("target")
-        .join(TARGET)
-        .join("release")
-        .join(&program);
-    check(&built)?;
+    let built = root.join("target").join(TARGET).join("release");
+    let files: Vec<String> = PROGRAMS
+        .iter()
+        .map(|name| format!("{name}{}", env::consts::EXE_SUFFIX))
+        .collect();
+    for file in &files {
+        check(&built.join(file))?;
+    }
+    check_version(&built.join(&files[0]))?;
 
     let name = format!("dimmglow-{VERSION}-{}-x86_64", env::consts::OS);
     let dist = root.join("target/dist");
@@ -55,7 +63,9 @@ pub fn run() -> Result<()> {
         fs::remove_dir_all(&folder)?;
     }
     fs::create_dir_all(&folder)?;
-    fs::copy(&built, folder.join(&program))?;
+    for file in &files {
+        fs::copy(built.join(file), folder.join(file))?;
+    }
     for document in DOCUMENTS {
         fs::copy(root.join(document), folder.join(document))?;
     }
@@ -80,11 +90,16 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-/// Starts the program, and refuses one that would not start everywhere.
+/// Refuses a program that would not start everywhere.
 fn check(program: &Path) -> Result<()> {
     if let Some(missing) = missing_on_some_systems(&fs::read(program)?) {
-        return Err(format!("the program needs {missing}").into());
+        return Err(format!("{} needs {missing}", program.display()).into());
     }
+    Ok(())
+}
+
+/// Starts the command line. The window would ask for administrator rights.
+fn check_version(program: &Path) -> Result<()> {
     let version = output(Command::new(program).arg("--version"))?;
     if version.trim() != format!("dimmglow {VERSION}") {
         return Err(format!("the program says that it is `{}`", version.trim()).into());
@@ -116,13 +131,11 @@ fn archive(dist: &Path, name: &str) -> Result<PathBuf> {
     Ok(dist.join(file))
 }
 
-/// The libraries inside the program, without those that only help to build it.
+/// The libraries inside the programs, without those that only help to build it.
 fn libraries(root: &Path) -> Result<Vec<Library>> {
     let tree = [
         "tree",
         "--locked",
-        "--package",
-        "dimmglow",
         "--target",
         TARGET,
         "--edges",
@@ -133,7 +146,13 @@ fn libraries(root: &Path) -> Result<Vec<Library>> {
         "--format",
         "{p}",
     ];
-    let tree = output(Command::new("cargo").args(tree).current_dir(root))?;
+    let packages = PROGRAMS.iter().flat_map(|name| ["--package", name]);
+    let tree = output(
+        Command::new("cargo")
+            .args(tree)
+            .args(packages)
+            .current_dir(root),
+    )?;
     let used: BTreeSet<&str> = tree.lines().map(str::trim).collect();
 
     let metadata = ["metadata", "--locked", "--format-version", "1"];
@@ -143,6 +162,8 @@ fn libraries(root: &Path) -> Result<Vec<Library>> {
         .as_array()
         .ok_or("no packages in the metadata")?;
     let mut libraries = Vec::new();
+    // The text of this licence is the same for every library, unlike the one of MIT.
+    let mut apache = None;
     for package in packages {
         let field = |name: &str| package[name].as_str().unwrap_or_default();
         // The packages of this repository have no source.
@@ -153,10 +174,17 @@ fn libraries(root: &Path) -> Result<Vec<Library>> {
         let folder = Path::new(field("manifest_path"))
             .parent()
             .ok_or("no package folder")?;
+        let licence_file = folder.join("LICENSE-APACHE");
+        if apache.is_none() && licence_file.is_file() {
+            apache = Some(fs::read_to_string(licence_file)?);
+        }
         libraries.push(Library {
             title: format!("{title} ({})", field("license")),
             texts: licence_texts(folder)?,
         });
+    }
+    if let Some(apache) = &apache {
+        give_apache(&mut libraries, apache);
     }
     if libraries.is_empty() {
         return Err("no library found".into());
@@ -164,8 +192,23 @@ fn libraries(root: &Path) -> Result<Vec<Library>> {
     Ok(libraries)
 }
 
-/// The licence files of a package: the MIT one when there is a choice, else all of them.
+/// The licence files of a package: the MIT one when there is a choice, else all of them. Those of
+/// the letters that it contains are next to them.
 fn licence_texts(folder: &Path) -> Result<Vec<String>> {
+    let mut texts = library_texts(folder)?;
+    let fonts = folder.join("fonts");
+    if fonts.is_dir() {
+        for entry in fs::read_dir(fonts)? {
+            let path = entry?.path();
+            if path.extension() == Some(OsStr::new("txt")) {
+                texts.push(fs::read_to_string(path)?);
+            }
+        }
+    }
+    Ok(texts)
+}
+
+fn library_texts(folder: &Path) -> Result<Vec<String>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
@@ -198,6 +241,17 @@ struct Library {
     title: String,
     /// The licence files that it comes with.
     texts: Vec<String>,
+}
+
+/// Gives the Apache licence to the libraries that offer it without its text. One with several
+/// licences at once has to come with the others.
+fn give_apache(libraries: &mut [Library], text: &str) {
+    for library in libraries {
+        let several = library.title.contains(" AND ");
+        if library.title.contains("Apache-2.0") && library.texts.is_empty() != several {
+            library.texts.push(text.to_owned());
+        }
+    }
 }
 
 /// The licences of the libraries, each text once.
@@ -279,6 +333,41 @@ mod tests {
             notices.contains("- a 1.0 (MIT)\n- c 3.0 (MIT)\n\nCopyright A\n"),
             "{notices}"
         );
+    }
+
+    #[test]
+    fn the_licences_of_the_letters_come_with_the_one_of_the_library() {
+        let folder = env::temp_dir().join(format!("dimmglow-licences-{}", std::process::id()));
+        fs::create_dir_all(folder.join("fonts")).unwrap();
+        for (file, text) in [
+            ("LICENSE-MIT", "MIT"),
+            ("LICENSE-APACHE", "Apache"),
+            ("README.md", "words"),
+            ("fonts/OFL.txt", "letters"),
+            ("fonts/font.ttf", "not a text"),
+        ] {
+            fs::write(folder.join(file), text).unwrap();
+        }
+        let texts = licence_texts(&folder);
+        fs::remove_file(folder.join("LICENSE-MIT")).unwrap();
+        let without_mit = licence_texts(&folder);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(texts.unwrap(), ["MIT", "letters"]);
+        assert_eq!(without_mit.unwrap(), ["Apache", "letters"]);
+    }
+
+    #[test]
+    fn the_apache_licence_fills_in_for_a_missing_text() {
+        let mut libraries = [
+            library("a 1.0 (MIT OR Apache-2.0)", &[]),
+            library("b 1.0 (MIT)", &[]),
+            library("c 1.0 (MIT OR Apache-2.0)", &["Copyright C"]),
+            library("d 1.0 (Apache-2.0 AND OFL-1.1)", &[]),
+            library("e 1.0 (Apache-2.0 AND OFL-1.1)", &["Letters "]),
+        ];
+        give_apache(&mut libraries, "Apache");
+        let texts = libraries.map(|library| library.texts.join(""));
+        assert_eq!(texts, ["Apache", "", "Copyright C", "", "Letters Apache"]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use dimmglow_core::smbios::MemoryModule;
+use crate::smbios::MemoryModule;
 
 /// The kits on which someone saw the lighting change as asked, by part number.
 const TESTED: [&str; 1] = ["F5-6000J3038F16G"];
@@ -18,11 +18,9 @@ impl fmt::Display for KitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoGskill => write!(f, "no G.SKILL memory found, the SMBus was left alone"),
-            Self::Untested(memory) => write!(
-                f,
-                "nobody has confirmed that DimmGlow works with {memory}. \
-                 To try it anyway, add --accept-untested"
-            ),
+            Self::Untested(memory) => {
+                write!(f, "nobody has confirmed that DimmGlow works with {memory}")
+            }
         }
     }
 }
@@ -103,12 +101,11 @@ mod tests {
     }
 
     #[test]
-    fn untested_memory_needs_a_flag() {
+    fn untested_memory_is_named() {
         let error = require_tested(&[module("G Skill Intl", "F5-B")]).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "nobody has confirmed that DimmGlow works with G Skill Intl F5-B. \
-             To try it anyway, add --accept-untested"
+            "nobody has confirmed that DimmGlow works with G Skill Intl F5-B"
         );
         assert_eq!(require_tested(&[]), Ok(()));
         assert!(KitError::NoGskill.to_string().contains("no G.SKILL memory"));

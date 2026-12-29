@@ -8,7 +8,26 @@ use std::fmt;
 
 /// The 7-bit address of a lighting controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "u8", into = "u8")
+)]
 pub struct Address(u8);
+
+impl From<Address> for u8 {
+    fn from(address: Address) -> Self {
+        address.0
+    }
+}
+
+impl TryFrom<u8> for Address {
+    type Error = &'static str;
+
+    fn try_from(address: u8) -> Result<Self, Self::Error> {
+        Self::new(address).ok_or("not the address of a lighting controller")
+    }
+}
 
 impl Address {
     /// Where modules answer, all at once, until they receive an address of their own.

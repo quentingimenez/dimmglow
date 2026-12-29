@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/dimmglow-core", "crates/dimmglow-linux", "crates/dimmglow-windows", "apps/dimmglow", "xtask"]
+members = ["crates/dimmglow-core", "crates/dimmglow-linux", "crates/dimmglow-windows", "apps/dimmglow", "apps/dimmglow-ui", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]

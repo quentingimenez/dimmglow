@@ -1,7 +1,6 @@
 //! Command line of DimmGlow.
 
 mod chip;
-mod kit;
 mod status;
 
 use std::error::Error;
@@ -10,6 +9,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use dimmglow_core::bus::Bus;
 use dimmglow_core::effect::{Effect, Mode};
+use dimmglow_core::kit;
+use dimmglow_core::session::SETTLE;
 use dimmglow_core::smbios::MemoryModule;
 
 /// Lighting of G.SKILL memory, without a resident program.
@@ -58,9 +59,11 @@ impl Task {
             Self::Status => Ok(status::run(modules, &mut open()?)?),
             Self::Change(effect, target) => {
                 if !target.accept_untested {
-                    kit::require_tested(modules)?;
+                    kit::require_tested(modules).map_err(|error| {
+                        format!("{error}. To try it anyway, add --accept-untested")
+                    })?;
                 }
-                chip::run(&mut open()?, &effect, &target, chip::SETTLE)
+                chip::run(&mut open()?, &effect, &target, SETTLE)
             }
         }
     }

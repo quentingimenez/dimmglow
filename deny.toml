@@ -5,10 +5,27 @@ all-features = true
 [advisories]
 yanked = "deny"
 unmaintained = "all"
+# No flaw: these crates moved into zbus 6, which the accessibility of egui on Linux does not use yet.
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "part of zbus 6 now, wait for accesskit_unix" },
+    { id = "RUSTSEC-2026-0371", reason = "part of zbus 6 now, wait for accesskit_unix" },
+    { id = "RUSTSEC-2026-0372", reason = "part of zbus 6 now, wait for accesskit_unix" },
+]
 
 [licenses]
 # Compatible with GPL-3.0-or-later.
-allow = ["GPL-3.0-or-later", "MIT", "Apache-2.0", "Unicode-3.0"]
+allow = [
+    "GPL-3.0-or-later",
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "ISC",
+    "Zlib",
+]
+# The letters of the window where the system font is missing.
+exceptions = [
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
 confidence-threshold = 0.9
 
 [bans]

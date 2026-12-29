@@ -11,6 +11,11 @@ publish.workspace = true
 [features]
 # The simulated bus, for the tests of the other crates.
 fake = []
+# The settings as data, to hand them to another process.
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]
 proptest = "1"

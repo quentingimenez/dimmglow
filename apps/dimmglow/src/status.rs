@@ -96,6 +96,7 @@ mod tests {
             mode: 5,
             speed: 2,
             direction: 0,
+            colors: vec![],
             double_fade: false,
         };
         (at(address), Probe::Ene(controller))

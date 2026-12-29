@@ -7,7 +7,7 @@
 use std::fmt;
 
 use crate::bus::{Address, Bus, BusError, SmBus};
-use crate::effect::{Effect, Mode};
+use crate::effect::{Color, Effect, Mode, Speed};
 
 const SELECT_REGISTER: u8 = 0x00;
 const WRITE_REGISTER: u8 = 0x01;
@@ -25,6 +25,8 @@ const DIRECT: u16 = 0x8020;
 const MODE: u16 = 0x8021;
 const SPEED: u16 = 0x8022;
 const DIRECTION: u16 = 0x8023;
+/// Counts the steps of the effect that plays, from 0 at each turn. Seen on real memory.
+const STEP: u16 = 0x80F4;
 
 /// The zones of the controller, of which one kind tells that it plays `double-fade`.
 const ZONES: std::ops::Range<u16> = 0x1C13..0x1C1B;
@@ -61,6 +63,7 @@ fn layout(name: &str) -> Option<Layout> {
 const MAX_FAILURES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Controller {
     pub address: Address,
     pub name: String,
@@ -70,6 +73,8 @@ pub struct Controller {
     pub mode: u8,
     pub speed: u8,
     pub direction: u8,
+    /// The effect colour of each LED, or nothing when the registers are unknown.
+    pub colors: Vec<Color>,
     /// Whether the chip plays the `double-fade` effect.
     pub double_fade: bool,
 }
@@ -78,6 +83,19 @@ impl Controller {
     /// Whether DimmGlow knows this controller well enough to change its settings.
     pub fn is_supported(&self) -> bool {
         self.layout().is_some()
+    }
+
+    /// The effect that the chip plays by itself, when its settings make sense.
+    pub fn effect(&self) -> Option<Effect> {
+        let mode = Mode::from_number(self.mode).filter(|_| !self.direct)?;
+        let colors = if mode.has_colors() {
+            self.colors.clone()
+        } else {
+            Vec::new()
+        };
+        let speed = Speed::from_number(self.speed).filter(|_| mode.has_speed());
+        let reverse = mode.has_direction() && self.direction != 0;
+        Effect::new(mode, colors, speed, reverse).ok()
     }
 
     fn layout(&self) -> Option<Layout> {
@@ -96,6 +114,7 @@ pub enum Probe {
 
 /// Whether an effect outlives a power cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Storage {
     /// Until the memory loses its power.
     Temporary,
@@ -226,6 +245,13 @@ pub fn confirm(
     Ok(())
 }
 
+/// The step where the effect of a controller is.
+///
+/// Only ask a controller that a [`scan`] found: reading selects a register of the chip.
+pub fn step(bus: &mut impl Bus, address: Address) -> Result<u8, BusError> {
+    read_register(&mut bus.lock()?, address, STEP)
+}
+
 /// What answers at every lighting address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scan {
@@ -286,7 +312,7 @@ fn probe(bus: &mut impl SmBus, address: Address) -> Result<Probe, BusError> {
     if read_text(bus, address, MICRON)? == "Micron" {
         return Ok(Probe::Other);
     }
-    Ok(Probe::Ene(Controller {
+    let mut controller = Controller {
         address,
         name: read_text(bus, address, NAME)?,
         leds: read_register(bus, address, LED_COUNT)?,
@@ -294,8 +320,19 @@ fn probe(bus: &mut impl SmBus, address: Address) -> Result<Probe, BusError> {
         mode: read_register(bus, address, MODE)?,
         speed: read_register(bus, address, SPEED)?,
         direction: read_register(bus, address, DIRECTION)?,
+        colors: Vec::new(),
         double_fade: has_zone(bus, address, DOUBLE_FADE_ZONE)?,
-    }))
+    };
+    if let Some(layout) = controller.layout() {
+        for register in (layout.colors..).step_by(3).take(controller.leds.into()) {
+            controller.colors.push(Color {
+                red: read_register(bus, address, register)?,
+                blue: read_register(bus, address, register + 1)?,
+                green: read_register(bus, address, register + 2)?,
+            });
+        }
+    }
+    Ok(Probe::Ene(controller))
 }
 
 fn answers(bus: &mut impl SmBus, address: Address) -> Result<bool, BusError> {
@@ -352,7 +389,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::effect::{Color, Speed};
     use crate::fake::{FakeBus, FakeChip};
 
     const DDR5: &str = "AUDA0-E6K5-0101";
@@ -384,9 +420,75 @@ mod tests {
             mode: 5,
             speed: 2,
             direction: 3,
+            colors: vec![Color::BLACK; 8],
             double_fade: false,
         };
         assert_eq!(probe(&mut bus, at(0x71)), Ok(Probe::Ene(expected)));
+    }
+
+    #[test]
+    fn reads_the_colors_that_an_effect_left() {
+        let colors: Vec<Color> = (1..=5)
+            .map(|i| Color {
+                red: i,
+                green: 10 * i,
+                blue: 20 * i,
+            })
+            .collect();
+        for name in ["DIMM_LED-0103", DDR5] {
+            let mut bus = FakeBus::default().with(0x70, FakeChip::new(name, 5));
+            let before = controller(probe(&mut bus, at(0x70)).unwrap());
+            let effect = Effect::new(Mode::Static, colors.clone(), None, false).unwrap();
+            apply(&mut bus, &before, &effect).unwrap();
+            assert_eq!(
+                controller(probe(&mut bus, at(0x70)).unwrap()).colors,
+                colors
+            );
+        }
+    }
+
+    #[test]
+    fn knows_the_effect_that_it_was_given() {
+        for mode in Mode::ALL {
+            let colors = if mode.has_colors() {
+                vec!["102030".parse().unwrap(); 8]
+            } else {
+                vec![]
+            };
+            let speed = mode.has_speed().then_some(Speed::Slowest);
+            let effect = Effect::new(mode, colors, speed, mode.has_direction()).unwrap();
+            let mut chip = FakeChip::new(DDR5, 8);
+            chip.registers.insert(0x1C13, DOUBLE_FADE_ZONE);
+            let mut bus = FakeBus::default().with(0x70, chip);
+            let before = controller(probe(&mut bus, at(0x70)).unwrap());
+            apply(&mut bus, &before, &effect).unwrap();
+            let after = controller(probe(&mut bus, at(0x70)).unwrap());
+            assert_eq!(after.effect(), Some(effect));
+        }
+    }
+
+    #[test]
+    fn colors_from_software_and_unknown_numbers_are_no_effect() {
+        let effect = |register, value| {
+            let chip = FakeChip::new(DDR5, 8).with(0x8021, 5).with(register, value);
+            let mut bus = FakeBus::default().with(0x70, chip);
+            controller(probe(&mut bus, at(0x70)).unwrap()).effect()
+        };
+        assert_eq!(effect(0x8020, 1), None);
+        assert_eq!(effect(0x8021, 99), None);
+        // An unknown speed is shown as the normal one.
+        assert_eq!(
+            effect(0x8022, 9),
+            Some(Effect::new(Mode::Rainbow, vec![], None, false).unwrap())
+        );
+    }
+
+    #[test]
+    fn the_colors_of_an_unknown_controller_are_not_read() {
+        for (name, leds) in [("AUDA0-E6K5-9999", 8), (DDR5, 11), (DDR5, 0)] {
+            let mut bus = FakeBus::default().with(0x70, FakeChip::new(name, leds));
+            assert_eq!(controller(probe(&mut bus, at(0x70)).unwrap()).colors, []);
+        }
     }
 
     #[test]
@@ -802,5 +904,15 @@ mod tests {
             prop_assert!(bus.writes.iter().all(|&(a, command, _)| a == at(0x73) && command == 0x00));
             prop_assert_eq!(&bus.chips[&at(0x73)].registers, &before);
         }
+    }
+
+    #[test]
+    fn reads_the_step_without_setting_anything() {
+        let chip = FakeChip::new(DDR5, 8).with(0x80F4, 42);
+        let mut bus = FakeBus::default().with(0x71, chip);
+        assert_eq!(step(&mut bus, at(0x71)), Ok(42));
+        assert_eq!(bus.writes, [(at(0x71), 0x00, 0xF480)]);
+        assert_eq!(bus.chips[&at(0x71)].written, []);
+        assert_eq!(step(&mut bus, at(0x70)), Err(BusError::NoDevice));
     }
 }
