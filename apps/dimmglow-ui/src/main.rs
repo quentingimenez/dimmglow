@@ -1,0 +1,81 @@
+//! `dimmglow-ui`, the window of DimmGlow.
+
+// No terminal behind the window.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use std::process::Command;
+
+use dimmglow_core::session::SETTLE;
+use dimmglow_ui::machine::{Job, Machine};
+use dimmglow_ui::text::Language;
+
+#[cfg(windows)]
+fn main() -> eframe::Result {
+    use dimmglow_windows::{WindowsBus, folder, is_french, memory_modules};
+
+    let language = if is_french() {
+        Language::French
+    } else {
+        Language::English
+    };
+    let work = || {
+        let mut machine = Machine::default();
+        move |job: &Job| machine.answer(job, &memory_modules(), WindowsBus::open, SETTLE)
+    };
+    // The font of Windows for signs and gauges.
+    let font = std::fs::read(folder().join(r"Fonts\bahnschrift.ttf")).ok();
+    dimmglow_ui::run(language, font, work, |address| {
+        // The desktop opens the page, so that the browser does not get administrator rights.
+        let _ = Command::new(folder().join("explorer.exe"))
+            .arg(address)
+            .spawn();
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> eframe::Result {
+    use dimmglow_linux::{LinuxBus, memory_modules};
+    use dimmglow_ui::helper;
+    use dimmglow_ui::machine::{Blocked, Report};
+
+    let mut machine = Machine::default();
+    let direct = move |job: &Job| match memory_modules() {
+        Ok(modules) => machine.answer(job, &modules, LinuxBus::open, SETTLE),
+        Err(error) => Report::Blocked(Blocked::from(error)),
+    };
+    if std::env::args().nth(1).as_deref() == Some("--helper") {
+        let served = helper::serve(std::io::stdin(), std::io::stdout(), direct);
+        return served.map_err(|error| eframe::Error::AppCreation(error.into()));
+    }
+
+    let language = Language::from_variables(|name| std::env::var(name).ok());
+    let work = || {
+        let mut client = None;
+        move |job: &Job| helper::ask(&mut client, linux::start_helper, job)
+    };
+    dimmglow_ui::run(language, None, work, |address| {
+        let _ = Command::new("xdg-open").arg(address).spawn();
+    })
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::io;
+    use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+
+    use dimmglow_ui::helper::Client;
+
+    /// Runs this program again as root, once the user has given a password.
+    pub fn start_helper() -> io::Result<Client<ChildStdout, ChildStdin>> {
+        let mut helper = Command::new("pkexec")
+            .arg(std::env::current_exe()?)
+            .arg("--helper")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        match (helper.stdout.take(), helper.stdin.take()) {
+            (Some(reports), Some(jobs)) => Ok(Client::new(reports, jobs)),
+            _ => Err(io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+}

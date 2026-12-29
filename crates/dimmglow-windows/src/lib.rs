@@ -4,11 +4,15 @@
 #![cfg(windows)]
 
 mod firmware;
+mod folder;
+mod language;
 mod mutex;
 mod pawnio;
 mod smbus;
 
 pub use firmware::memory_modules;
+pub use folder::folder;
+pub use language::is_french;
 pub use smbus::{LockedBus, OpenError, WindowsBus};
 
 #[cfg(test)]

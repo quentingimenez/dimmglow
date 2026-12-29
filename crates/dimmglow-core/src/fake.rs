@@ -13,6 +13,8 @@ pub struct FakeChip {
     pub written: Vec<(u16, u8)>,
     /// A register that never keeps what is written to it.
     pub stuck: Option<u16>,
+    /// A register that another program sets as soon as the bus is free.
+    pub rival: Option<(u16, u8)>,
     pointer: u16,
 }
 
@@ -28,6 +30,7 @@ impl FakeChip {
             signature: std::array::from_fn(|i| i as u8),
             written: Vec::new(),
             stuck: None,
+            rival: None,
             pointer: 0,
         }
     }
@@ -91,10 +94,8 @@ impl Bus for FakeBus {
 
     fn lock(&mut self) -> Result<&mut FakeBus, BusError> {
         self.locks += 1;
-        if let Some((register, value)) = self.rival {
-            for chip in self.chips.values_mut() {
-                chip.registers.insert(register, value);
-            }
+        for chip in self.chips.values_mut() {
+            chip.registers.extend(self.rival.or(chip.rival));
         }
         Ok(self)
     }

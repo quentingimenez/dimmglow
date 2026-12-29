@@ -22,6 +22,9 @@ jobs:
       - run: rustup toolchain install nightly-2026-12-15 --profile minimal
       - run: cargo install --locked cargo-fuzz@0.13.2
       - run: cargo +nightly-2026-12-15 fuzz run smbios -- -max_total_time=120
+      # Only made by itself for a run without seeds.
+      - run: mkdir -p fuzz/corpus/job
+      - run: cargo +nightly-2026-12-15 fuzz run job fuzz/corpus/job fuzz/seeds/job -- -max_total_time=120
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

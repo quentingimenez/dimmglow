@@ -4,10 +4,19 @@ use std::fmt;
 use std::str::FromStr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Color {
     pub red: u8,
     pub green: u8,
     pub blue: u8,
+}
+
+impl Color {
+    pub const BLACK: Self = Self {
+        red: 0,
+        green: 0,
+        blue: 0,
+    };
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +50,7 @@ impl FromStr for Color {
 
 /// An effect, whose number is the one of the mode register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum Mode {
     Off = 0,
@@ -135,6 +145,7 @@ impl Mode {
 
 /// A speed, whose number is the one of the speed register.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum Speed {
     Fastest = 0,
@@ -143,6 +154,21 @@ pub enum Speed {
     Normal = 2,
     Slow = 3,
     Slowest = 4,
+}
+
+impl Speed {
+    /// From the slowest to the fastest.
+    pub const ALL: [Self; 5] = [
+        Self::Slowest,
+        Self::Slow,
+        Self::Normal,
+        Self::Fast,
+        Self::Fastest,
+    ];
+
+    pub fn from_number(number: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|&speed| speed as u8 == number)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,12 +196,39 @@ impl std::error::Error for EffectError {}
 
 /// An effect with settings that make sense for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Settings")
+)]
 pub struct Effect {
     mode: Mode,
     speed: Speed,
     reverse: bool,
     /// None, one for all LEDs, or one per LED.
     colors: Vec<Color>,
+}
+
+/// An [`Effect`] from another process, before anything is known about it.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct Settings {
+    mode: Mode,
+    speed: Speed,
+    reverse: bool,
+    colors: Vec<Color>,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<Settings> for Effect {
+    type Error = EffectError;
+
+    fn try_from(settings: Settings) -> Result<Self, EffectError> {
+        // An effect without a speed carries the normal one.
+        let speed = Some(settings.speed)
+            .filter(|&speed| settings.mode.has_speed() || speed != Speed::default());
+        Self::new(settings.mode, settings.colors, speed, settings.reverse)
+    }
 }
 
 impl Effect {

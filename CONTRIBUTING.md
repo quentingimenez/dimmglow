@@ -30,8 +30,8 @@ A write to the wrong chip of the SMBus can leave a memory module unusable. These
 
 ## Adding a kit to the tested list
 
-A kit goes in `TESTED`, in `apps/dimmglow/src/kit.rs`, and in the table of the README once someone
-saw the lighting change as asked on real memory. Link the issue that says so.
+A kit goes in `TESTED`, in `crates/dimmglow-core/src/kit.rs`, and in the table of the README once
+someone saw the lighting change as asked on real memory. Link the issue that says so.
 
 ## Code from other projects
 

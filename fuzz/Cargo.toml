@@ -12,10 +12,18 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4.13"
 dimmglow-core = { path = "../crates/dimmglow-core" }
+dimmglow-ui = { path = "../apps/dimmglow-ui" }
 
 [[bin]]
 name = "smbios"
 path = "fuzz_targets/smbios.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "job"
+path = "fuzz_targets/job.rs"
 test = false
 doc = false
 bench = false

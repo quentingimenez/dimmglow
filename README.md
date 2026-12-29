@@ -3,8 +3,9 @@
 Lighting of G.SKILL memory with ENE controllers, for Windows and Linux: no resident program for the
 effects that the memory plays by itself, no endless log, no leaked handle.
 
-> **Early development.** Only the command line exists, for the effects that the memory plays by
-> itself. The Linux side has not been tried on real memory yet.
+> **Early development.** The window and the commands offer the effects that the memory plays by
+> itself; effects animated by the PC will follow. The Linux side has not been tried on real memory
+> yet.
 
 DimmGlow is not affiliated with G.SKILL.
 
@@ -14,16 +15,23 @@ Download the archive for your system from the
 [releases](https://github.com/quentingimenez/dimmglow/releases) and unpack it: there is no installer.
 `SHA256SUMS`, next to the archives, lets you check the download.
 
-**Windows 10 and 11.** Install [PawnIO](https://pawnio.eu) 2.2.0 or later, then open the terminal as
-administrator. Windows may warn about an unknown publisher, because the program is not signed. Some
-anti-cheat programs are reported to refuse PawnIO: a stored effect stays without it, so PawnIO can be
-removed once the lighting is set.
+**Windows 10 and 11.** Install [PawnIO](https://pawnio.eu) 2.2.0 or later. Start `dimmglow-ui.exe`
+for the window, or open the terminal as administrator for the commands. Windows may warn about an
+unknown publisher, because the program is not signed. Some anti-cheat programs are reported to
+refuse PawnIO: a stored effect stays without it, so PawnIO can be removed once the lighting is set.
 
-**Linux, x86-64.** The program is static, so it does not depend on the distribution. Load the
+**Linux, x86-64.** The commands do not depend on the distribution: their program is static. Load the
 `i2c-dev` module with `sudo modprobe i2c-dev`, and put `sudo` before the commands. The driver of the
-bus, `i2c-piix4` for AMD or `i2c-i801` for Intel, usually loads by itself.
+bus, `i2c-piix4` for AMD or `i2c-i801` for Intel, usually loads by itself. The window has no package
+yet: `cargo build --release -p dimmglow-ui` makes it. Start it without `sudo`: only its helper gets
+root rights, through `pkexec`.
 
 ## Use
+
+The window shows a preview: nothing changes before a click on *Try*, which the memory forgets without
+power, or on *Save*, which stores the effect in the memory. It speaks English and French.
+
+The commands do the same:
 
 ```text
 dimmglow status
@@ -46,7 +54,7 @@ not stay, and then stores nothing.
 | F5-6000J3038F16G | AUDA0-E6K5-0101 | 8 | Windows 11, AMD X670E |
 
 For any other memory, DimmGlow asks for `--accept-untested` before it changes the lighting. Start
-with `--only 0x70 --temporary`, then
+with `--only 0x70 --temporary`, which the window proposes by itself, then
 [tell how it went](https://github.com/quentingimenez/dimmglow/issues/new?template=memory.yml).
 
 ## Safety
@@ -69,9 +77,11 @@ This comes without any warranty: see the licence.
 
 ```text
 cargo build --release
+cargo run -p dimmglow-ui --example demo
 cargo xtask verify
 ```
 
+The demo is the window with simulated memory: it needs neither the hardware nor any rights.
 `cargo xtask verify` runs the checks of the CI. It needs `cargo-nextest` and `cargo-deny`.
 `cargo xtask package` makes the archive of a release. See [CONTRIBUTING](CONTRIBUTING.md).
 
