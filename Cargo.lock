@@ -203,6 +203,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "dimmglow-core",
+ "dimmglow-linux",
  "dimmglow-windows",
 ]
 
@@ -211,6 +212,14 @@ name = "dimmglow-core"
 version = "0.0.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "dimmglow-linux"
+version = "0.0.0"
+dependencies = [
+ "dimmglow-core",
+ "rustix",
 ]
 
 [[package]]

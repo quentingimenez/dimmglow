@@ -15,6 +15,9 @@ dimmglow-core = { path = "../../crates/dimmglow-core" }
 [target.'cfg(windows)'.dependencies]
 dimmglow-windows = { path = "../../crates/dimmglow-windows" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+dimmglow-linux = { path = "../../crates/dimmglow-linux" }
+
 [dev-dependencies]
 dimmglow-core = { path = "../../crates/dimmglow-core", features = ["fake"] }
 
