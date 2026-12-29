@@ -3,8 +3,9 @@
 #![forbid(unsafe_code)]
 
 pub mod bus;
+pub mod effect;
 pub mod ene;
 pub mod smbios;
 
-#[cfg(test)]
-mod fake;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;

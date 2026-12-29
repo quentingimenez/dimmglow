@@ -15,5 +15,8 @@ dimmglow-core = { path = "../../crates/dimmglow-core" }
 [target.'cfg(windows)'.dependencies]
 dimmglow-windows = { path = "../../crates/dimmglow-windows" }
 
+[dev-dependencies]
+dimmglow-core = { path = "../../crates/dimmglow-core", features = ["fake"] }
+
 [lints]
 workspace = true

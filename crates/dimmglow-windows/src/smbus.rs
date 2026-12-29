@@ -25,6 +25,10 @@ const READ: u64 = 1;
 const BYTE: u64 = 1;
 const BYTE_DATA: u64 = 2;
 const WORD_DATA: u64 = 3;
+const BLOCK_DATA: u64 = 5;
+
+/// The most bytes that a block carries.
+const MAX_BLOCK: usize = 32;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpenError {
@@ -155,16 +159,11 @@ impl<'a, I: Ioctl> LockedBus<'a, I> {
         direction: u64,
         command: u8,
         kind: u64,
-        value: u16,
+        data: [u64; 5],
     ) -> Result<u8, BusError> {
         let mut input = [0; 9];
-        input[..5].copy_from_slice(&[
-            address.get().into(),
-            direction,
-            command.into(),
-            kind,
-            value.into(),
-        ]);
+        input[..4].copy_from_slice(&[address.get().into(), direction, command.into(), kind]);
+        input[4..].copy_from_slice(&data);
         let mut output = [0; 5];
         self.module
             .call(c"ioctl_smbus_xfer", &input, &mut output)
@@ -202,11 +201,22 @@ fn bus_error(code: HRESULT) -> BusError {
 
 impl<I: Ioctl> SmBus for LockedBus<'_, I> {
     fn read_byte(&mut self, address: Address) -> Result<u8, BusError> {
-        self.transfer(address, READ, 0, BYTE, 0)
+        self.transfer(address, READ, 0, BYTE, [0; 5])
     }
 
     fn read_byte_data(&mut self, address: Address, command: u8) -> Result<u8, BusError> {
-        self.transfer(address, READ, command, BYTE_DATA, 0)
+        self.transfer(address, READ, command, BYTE_DATA, [0; 5])
+    }
+
+    fn write_byte_data(
+        &mut self,
+        address: Address,
+        command: u8,
+        value: u8,
+    ) -> Result<(), BusError> {
+        let data = [value.into(), 0, 0, 0, 0];
+        self.transfer(address, WRITE, command, BYTE_DATA, data)
+            .map(drop)
     }
 
     fn write_word_data(
@@ -215,7 +225,28 @@ impl<I: Ioctl> SmBus for LockedBus<'_, I> {
         command: u8,
         value: u16,
     ) -> Result<(), BusError> {
-        self.transfer(address, WRITE, command, WORD_DATA, value)
+        let data = [value.into(), 0, 0, 0, 0];
+        self.transfer(address, WRITE, command, WORD_DATA, data)
+            .map(drop)
+    }
+
+    fn write_block_data(
+        &mut self,
+        address: Address,
+        command: u8,
+        data: &[u8],
+    ) -> Result<(), BusError> {
+        assert!(
+            (1..=MAX_BLOCK).contains(&data.len()),
+            "a block has 1 to {MAX_BLOCK} bytes"
+        );
+        // The length, then the bytes, packed from the lowest byte of the first number.
+        let mut bytes = [0; 40];
+        bytes[0] = data.len() as u8;
+        bytes[1..=data.len()].copy_from_slice(data);
+        let (numbers, _) = bytes.as_chunks::<8>();
+        let packed = std::array::from_fn(|i| u64::from_le_bytes(numbers[i]));
+        self.transfer(address, WRITE, command, BLOCK_DATA, packed)
             .map(drop)
     }
 }
@@ -278,14 +309,48 @@ mod tests {
         assert_eq!(bus.read_byte(address()), Ok(0xAB));
         assert_eq!(bus.read_byte_data(address(), 0x81), Ok(0xAB));
         assert_eq!(bus.write_word_data(address(), 0x00, 0x2180), Ok(()));
+        assert_eq!(bus.write_byte_data(address(), 0x01, 0xAA), Ok(()));
+        assert_eq!(
+            bus.write_block_data(address(), 0x03, &[0x11, 0x33, 0x22]),
+            Ok(())
+        );
+        let full: Vec<u8> = (1..=32).collect();
+        assert_eq!(bus.write_block_data(address(), 0x03, &full), Ok(()));
         assert_eq!(
             module.transfers(),
             [
                 [0x72, 1, 0x00, 1, 0, 0, 0, 0, 0],
                 [0x72, 1, 0x81, 2, 0, 0, 0, 0, 0],
                 [0x72, 0, 0x00, 3, 0x2180, 0, 0, 0, 0],
+                [0x72, 0, 0x01, 2, 0xAA, 0, 0, 0, 0],
+                [0x72, 0, 0x03, 5, 0x2233_1103, 0, 0, 0, 0],
+                [
+                    0x72,
+                    0,
+                    0x03,
+                    5,
+                    0x0706_0504_0302_0120,
+                    0x0F0E_0D0C_0B0A_0908,
+                    0x1716_1514_1312_1110,
+                    0x1F1E_1D1C_1B1A_1918,
+                    0x20,
+                ],
             ]
         );
+    }
+
+    #[test]
+    fn a_block_without_a_valid_length_is_a_bug() {
+        for length in [0, 33] {
+            let module = FakeModule::new(0, Ok(0));
+            let write = std::panic::AssertUnwindSafe(|| {
+                LockedBus::start(&module, Chipset::Amd, None)
+                    .unwrap()
+                    .write_block_data(address(), 0x03, &vec![0; length])
+            });
+            assert!(std::panic::catch_unwind(write).is_err());
+            assert_eq!(module.transfers().len(), 0);
+        }
     }
 
     #[test]
