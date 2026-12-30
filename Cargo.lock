@@ -802,7 +802,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "dimmglow"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "dimmglow-core",
@@ -813,7 +813,7 @@ dependencies = [
 
 [[package]]
 name = "dimmglow-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "proptest",
  "serde",
@@ -821,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "dimmglow-linux"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dimmglow-core",
  "rustix 1.1.7",
@@ -829,7 +829,7 @@ dependencies = [
 
 [[package]]
 name = "dimmglow-live"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dimmglow-core",
  "dimmglow-linux",
@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "dimmglow-ui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dimmglow-core",
  "dimmglow-linux",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "dimmglow-windows"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dimmglow-core",
  "windows 0.101.0",
@@ -4046,7 +4046,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "serde_json",
 ]

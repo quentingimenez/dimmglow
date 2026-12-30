@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - On Windows, DimmGlow opens without a question about administrator rights once it is installed. The
   window no longer has these rights: only its helper does, which takes lighting settings and nothing
   else. The installer has a box to be asked each time instead.
+
+The installer and the prompts were tried on Windows 11 in Windows Sandbox. The window found the
+memory of a real PC through its helper.
 
 ## 1.1.0
 
