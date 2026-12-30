@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- On Windows, DimmGlow opens without a question about administrator rights once it is installed. The
+  window no longer has these rights: only its helper does, which takes lighting settings and nothing
+  else. The installer has a box to be asked each time instead.
+
 ## 1.1.0
 
 - On Windows, an icon next to the clock while an effect that the PC animates plays. It opens the

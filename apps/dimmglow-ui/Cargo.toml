@@ -11,7 +11,7 @@ publish.workspace = true
 [[bin]]
 name = "dimmglow-ui"
 path = "src/main.rs"
-# Its tests are in the library: Windows would ask for administrator rights to run them here.
+# Its tests are in the library.
 test = false
 
 [dependencies]

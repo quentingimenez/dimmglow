@@ -1,14 +1,18 @@
 //! Lets a window without rights ask a helper that has them, one line of JSON at a time.
 //!
-//! On Linux only the helper runs as root. It takes a [`Job`] and nothing else, whose types can
-//! name neither another chip than a lighting controller nor another register than its settings.
+//! Only the helper is root on Linux, or administrator on Windows. It takes a [`Job`] and nothing
+//! else, whose types can name neither another chip than a lighting controller nor another register than its settings.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::machine::{Blocked, Job, Report};
 
 /// The longest line that either side takes.
 const MAX_LINE: u64 = 64 * 1024;
+/// The temperature does not change much faster.
+const PERIOD: Duration = Duration::from_secs(1);
 
 /// The helper: answers each job until the window closes its end.
 pub fn serve(
@@ -65,6 +69,53 @@ pub fn ask<R: Read, W: Write>(
     })
 }
 
+/// One helper for the jobs of the window and for its thermometer, which ask from two threads.
+pub struct Shared<R, W> {
+    client: Mutex<Option<Client<R, W>>>,
+    /// The last temperature, and when the helper gave it.
+    felt: Mutex<Option<(Instant, Option<f64>)>>,
+}
+
+impl<R, W> Default for Shared<R, W> {
+    fn default() -> Self {
+        Self {
+            client: Mutex::new(None),
+            felt: Mutex::new(None),
+        }
+    }
+}
+
+impl<R: Read, W: Write> Shared<R, W> {
+    /// Like [`ask`].
+    pub fn ask(&self, start: impl FnOnce() -> io::Result<Client<R, W>>, job: &Job) -> Report {
+        let mut client = self.client.lock().unwrap_or_else(PoisonError::into_inner);
+        ask(&mut client, start, job)
+    }
+
+    /// The temperature of the processor. It never starts a helper, which could ask the user for
+    /// rights, and gives the last answer while the helper is busy.
+    pub fn temperature(&self) -> Option<f64> {
+        let mut felt = self.felt.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = felt.and_then(|(_, last)| last);
+        if felt.is_some_and(|(at, _)| at.elapsed() < PERIOD) {
+            return last;
+        }
+        let Ok(mut client) = self.client.try_lock() else {
+            return last;
+        };
+        if client.is_none() {
+            return None;
+        }
+        let gone = || Err(io::ErrorKind::NotConnected.into());
+        let now = match ask(&mut client, gone, &Job::Feel) {
+            Report::Felt(now) => now,
+            _ => None,
+        };
+        *felt = Some((Instant::now(), now));
+        now
+    }
+}
+
 fn write_line(to: &mut impl Write, message: &impl serde::Serialize) -> io::Result<()> {
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
@@ -85,8 +136,6 @@ fn read_line(from: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use dimmglow_core::bus::Address;
     use dimmglow_core::effect::{Color, Effect, Mode, Speed};
     use dimmglow_core::ene::{Controller, Storage};
@@ -139,6 +188,8 @@ mod tests {
             Report::Blocked(Blocked::NoGskill),
             Report::Changed(vec![(Address::new(0x70).unwrap(), 1234)]),
             Report::Heard(vec![(Address::new(0x71).unwrap(), 42)]),
+            Report::Felt(Some(51.5)),
+            Report::Felt(None),
             Report::Failed(Failure::Rival),
             Report::Failed(Failure::Other("é".into())),
         ]
@@ -281,6 +332,46 @@ mod tests {
                 Report::Changed(vec![])
             });
         }
+    }
+
+    #[test]
+    fn the_thermometer_shares_the_helper() {
+        let lines = |reports: &[Report]| {
+            let mut lines = Vec::new();
+            for report in reports {
+                write_line(&mut lines, report).unwrap();
+            }
+            io::Cursor::new(lines)
+        };
+        let shared = Shared::default();
+        assert_eq!(shared.temperature(), None, "there is no helper yet");
+        let start = || {
+            let reports = [
+                Report::Changed(vec![]),
+                Report::Felt(Some(51.5)),
+                Report::Changed(vec![]),
+                Report::Felt(Some(60.0)),
+            ];
+            Ok(Client::new(lines(&reports), io::sink()))
+        };
+        let work = || shared.ask(start, &Job::Look);
+        let wait = || {
+            let mut felt = shared.felt.lock().unwrap();
+            let (at, _) = felt.as_mut().unwrap();
+            *at = at.checked_sub(PERIOD).unwrap();
+        };
+        assert_eq!(work(), Report::Changed(vec![]));
+        assert_eq!(shared.temperature(), Some(51.5));
+        assert_eq!(shared.temperature(), Some(51.5), "asked once per second");
+        assert_eq!(work(), Report::Changed(vec![]), "nothing else was asked");
+        wait();
+        let busy = shared.client.lock().unwrap();
+        assert_eq!(shared.temperature(), Some(51.5), "it does not wait");
+        drop(busy);
+        assert_eq!(shared.temperature(), Some(60.0));
+        wait();
+        assert_eq!(shared.temperature(), None, "the helper is gone");
+        assert!(shared.client.lock().unwrap().is_none());
     }
 
     #[test]

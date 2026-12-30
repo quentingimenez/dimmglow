@@ -28,6 +28,8 @@ pub enum Job {
     Stop,
     /// Tell whether it still plays, without a word to the memory.
     Watch,
+    /// Tell how warm the processor is, which only the helper of Windows can read.
+    Feel,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +55,8 @@ pub enum Report {
     Heard(Vec<(Address, u8)>),
     /// What the PC animates.
     Live(State),
+    /// The temperature of the processor, in degrees Celsius.
+    Felt(Option<f64>),
     Failed(Failure),
 }
 
@@ -138,6 +142,10 @@ impl<B: Bus> Machine<B> {
         if *job == Job::Watch {
             return Report::Live(live.state());
         }
+        if *job == Job::Feel {
+            // The helper asks its thermometer itself.
+            return Report::Felt(None);
+        }
         if require_gskill(modules).is_err() {
             return Report::Blocked(Blocked::NoGskill);
         }
@@ -148,7 +156,7 @@ impl<B: Bus> Machine<B> {
         let accepted = match job {
             Job::Change(change) => change.accept_untested,
             Job::Play(wish) => wish.accept_untested,
-            Job::Look | Job::Listen(_) | Job::Stop | Job::Watch => true,
+            Job::Look | Job::Listen(_) | Job::Stop | Job::Watch | Job::Feel => true,
         };
         if let Some(memory) = untested.as_ref().filter(|_| !accepted) {
             let error = KitError::Untested(memory.clone());
@@ -171,7 +179,7 @@ impl<B: Bus> Machine<B> {
             Err(error) => return Report::Blocked(error.into()),
         };
         let (report, works) = match job {
-            Job::Look | Job::Stop | Job::Play(_) | Job::Watch => {
+            Job::Look | Job::Stop | Job::Play(_) | Job::Watch | Job::Feel => {
                 let report = look(bus, untested, live.state());
                 self.found = match &report {
                     Report::Found { controllers, .. } => {
