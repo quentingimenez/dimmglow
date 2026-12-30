@@ -16,6 +16,7 @@ test = false
 
 [dependencies]
 dimmglow-core = { path = "../../crates/dimmglow-core", features = ["serde"] }
+dimmglow-live = { path = "../../crates/dimmglow-live" }
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -28,6 +29,7 @@ dimmglow-linux = { path = "../../crates/dimmglow-linux" }
 
 [dev-dependencies]
 dimmglow-core = { path = "../../crates/dimmglow-core", features = ["fake"] }
+dimmglow-live = { path = "../../crates/dimmglow-live", features = ["fake"] }
 egui_kittest = { version = "0.38.1", features = ["eframe"] }
 proptest = "1"
 

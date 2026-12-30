@@ -63,7 +63,7 @@ impl ValueEnum for ModeArg {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum SpeedArg {
+pub enum SpeedArg {
     Slowest,
     Slow,
     Normal,

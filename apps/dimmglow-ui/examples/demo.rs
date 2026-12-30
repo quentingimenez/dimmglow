@@ -1,6 +1,8 @@
 //! The window with simulated memory: no driver, no rights and no G.SKILL module needed.
 //!
 //! `cargo run -p dimmglow-ui --example demo -- [fr|en] [ok|rival|untested|driver|gskill]`
+//!
+//! With the name of an effect instead of a situation, the PC already plays it.
 
 use std::error::Error;
 use std::fmt;
@@ -9,7 +11,11 @@ use std::time::{Duration, Instant};
 use dimmglow_core::bus::{Bus, BusError};
 use dimmglow_core::effect::{Mode, Speed};
 use dimmglow_core::fake::{FakeBus, FakeChip};
+use dimmglow_core::live::{App, Heard, LiveEffect, LiveMode};
 use dimmglow_core::smbios::MemoryModule;
+use dimmglow_live::control::{Wish, now};
+use dimmglow_live::fake::Resident;
+use dimmglow_ui::live::Sensed;
 use dimmglow_ui::machine::{Blocked, Job, Machine};
 use dimmglow_ui::preview::{length, step};
 use dimmglow_ui::text::Language;
@@ -59,6 +65,28 @@ impl Bus for Playing {
     }
 }
 
+/// Programs that play, one that is silent, and a processor that warms up and cools down.
+fn sense() -> impl FnMut() -> Sensed {
+    let start = Instant::now();
+    move || {
+        let time = start.elapsed().as_secs_f64();
+        let beat = |pace: f64| ((time * pace).sin() * (time * pace * 0.62 + 1.0).cos()).abs();
+        let app = |name: &str, pace| App {
+            file: format!("{}.exe", name.to_lowercase()),
+            name: name.into(),
+            level: beat(pace) * f64::from(u8::from(pace > 0.0)),
+        };
+        let apps = vec![app("Game", 3.7), app("Music", 2.1), app("Voice", 0.0)];
+        Sensed {
+            sound: Heard {
+                all: apps.iter().map(|app| app.level).fold(0.0, f64::max),
+                apps,
+            },
+            temperature: Some(62.0 + 22.0 * (time * 0.3).sin()),
+        }
+    }
+}
+
 fn main() -> eframe::Result {
     let mut arguments = std::env::args().skip(1);
     let language = Language::from_tag(&arguments.next().unwrap_or_default());
@@ -76,6 +104,16 @@ fn main() -> eframe::Result {
     }];
     let no_driver = situation == "driver";
     let mut machine = Machine::default();
+    let resident = Resident::new();
+    if let Some(mode) = LiveMode::ALL.into_iter().find(|m| m.name() == situation) {
+        let wish = Wish {
+            effect: LiveEffect::new(mode),
+            origin: now(),
+            at_login: true,
+            accept_untested: false,
+        };
+        let _ = resident.control().start(wish);
+    }
     let answer = move |job: &Job| {
         let open = || {
             if no_driver {
@@ -93,13 +131,20 @@ fn main() -> eframe::Result {
                 since: Instant::now(),
             })
         };
-        machine.answer(job, &modules, open, Duration::from_secs(1))
+        machine.answer(
+            job,
+            &modules,
+            open,
+            Duration::from_secs(1),
+            &resident.control(),
+        )
     };
     let font = std::fs::read(r"C:\Windows\Fonts\bahnschrift.ttf").ok();
     dimmglow_ui::run(
         language,
         font,
         || answer,
+        sense,
         |address| println!("open {address}"),
     )
 }

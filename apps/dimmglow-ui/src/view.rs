@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use dimmglow_core::effect::{Color, Effect, Mode, Speed};
 use dimmglow_core::ene::Storage;
+use dimmglow_core::live::{LiveEffect, LiveMode, Place, Senses, shade};
+use dimmglow_live::control;
 use eframe::egui::{
     self, Align, Align2, Button, Color32, CornerRadius, CursorIcon, FontId, Layout, Mesh, Rect,
     Response, RichText, Role, Sense, Shadow, Slider, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
@@ -11,9 +13,10 @@ use eframe::egui::{
 };
 
 use crate::clock::Smooth;
+use crate::live::{Live, Sensed, Source};
 use crate::look::{METAL, Palette, RADIUS, palette, strong};
 use crate::machine::{Blocked, Failure, Job, Report};
-use crate::model::{Alert, Model, Screen, multicolor};
+use crate::model::{Alert, Model, Screen, Tab, multicolor};
 use crate::preview::{self, LAG, Spot};
 use crate::text::{SWATCHES, Texts};
 
@@ -24,12 +27,16 @@ pub const DRIVER_SITE: &str = "https://pawnio.eu";
 const FRAME: Duration = Duration::from_millis(33);
 
 const CASE_WIDTH: f32 = 290.0;
+const TABS_HEIGHT: f32 = 46.0;
 const FOOT_HEIGHT: f32 = 68.0;
 const LIST_WIDTH: f32 = 218.0;
 const MARGIN: f32 = 20.0;
 
+/// The LEDs of the picture next to the name of an effect.
+const ROW_LEDS: u8 = 8;
+
 /// What the window wants from the rest of the program.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Wish {
     Do(Job),
     Open(&'static str),
@@ -59,7 +66,16 @@ impl View {
 
     /// Takes what came back from the memory at the time `now` of the window.
     pub fn receive(&mut self, report: Report, now: f64) {
-        self.model.receive(report, now);
+        self.model.receive(report, now, control::now());
+    }
+
+    /// Whether the window needs to know what the PC feels.
+    pub fn is_curious(&self) -> bool {
+        self.model.screen == Screen::Ready && self.model.tab == Tab::Pc
+    }
+
+    pub fn sense(&mut self, sensed: Sensed) {
+        self.model.live.sense(sensed, control::now());
     }
 
     pub fn show(&mut self, ui: &mut Ui) -> Option<Wish> {
@@ -106,10 +122,13 @@ impl View {
     fn ready(&mut self, ui: &mut Ui) -> Option<Wish> {
         let window = ui.max_rect();
         let (case, side) = window.split_left_right_at_x(window.left() + CASE_WIDTH);
+        let (tabs, side) = side.split_top_bottom_at_y(side.top() + TABS_HEIGHT);
         let (body, foot) = side.split_top_bottom_at_y(side.bottom() - FOOT_HEIGHT);
         let margin = Vec2::splat(MARGIN);
+        self.tabs(&mut part(ui, "tabs", tabs.shrink2(vec2(MARGIN, 0.0))), tabs);
         self.case(&mut part(ui, "case", case), case);
 
+        let chip = self.model.tab == Tab::Chip;
         let before = self.model.choice.clone();
         let mut job = None;
         let mut body = part(ui, "body", body.shrink2(margin));
@@ -117,15 +136,29 @@ impl View {
             job = self.alert(&mut body, &alert);
             body.add_space(12.0);
         }
-        body.weak(self.texts.explain);
+        body.weak(if chip {
+            self.texts.explain
+        } else {
+            self.texts.explain_pc
+        });
         body.add_space(8.0);
         let left = body.available_rect_before_wrap();
         let (list, options) = left.split_left_right_at_x(left.left() + LIST_WIDTH);
         // The names of the effects line up with the text above.
         let list = list.expand2(vec2(8.0, 0.0));
-        scroll(&mut part(ui, "list", list), |ui| self.list(ui));
         let options = options.with_min_x(options.left() + 22.0);
-        scroll(&mut part(ui, "options", options), |ui| self.options(ui));
+        if chip {
+            scroll(&mut part(ui, "list", list), |ui| self.list(ui));
+            scroll(&mut part(ui, "options", options), |ui| self.options(ui));
+        } else {
+            let since = control::now();
+            scroll(&mut part(ui, "live list", list), |ui| {
+                self.live_list(ui, since)
+            });
+            scroll(&mut part(ui, "live options", options), |ui| {
+                self.live_options(ui, since);
+            });
+        }
         if self.model.choice != before {
             self.started = None;
             self.model.touch();
@@ -135,7 +168,12 @@ impl View {
         ui.painter()
             .hline(foot.x_range(), foot.top(), Stroke::new(1.0, line));
         let foot = foot.shrink2(vec2(MARGIN, 0.0));
-        let job = job.or(self.foot(&mut part(ui, "foot", foot)));
+        let foot = &mut part(ui, "foot", foot);
+        let job = job.or(if chip {
+            self.foot(foot)
+        } else {
+            self.live_foot(foot)
+        });
         let now = ui.input(|input| input.time);
         job.or_else(|| self.model.listen(now)).map(Wish::Do)
     }
@@ -150,6 +188,8 @@ impl View {
         let now = ui.input(|input| input.time);
         let time = now - *self.started.get_or_insert(now);
         let count = self.model.modules.len();
+        let live = self.model.tab == Tab::Pc;
+        let since = control::now();
         self.drawn.resize(count, None);
         // Eight modules are the most that the bus carries.
         let step = STEP.min(inside.width() / count as f32);
@@ -164,7 +204,17 @@ impl View {
             let guess = time - LAG * module as f64;
             let played = self.model.played(module, now).unwrap_or(guess);
             self.follow(module, now, played);
-            self.module(ui, module, body);
+            let leds = self.model.modules[module].leds;
+            let colors = (0..leds).map(|led| {
+                if live {
+                    self.live_color(module, led, leds, since)
+                } else {
+                    let color = self.color(Spot { module, led, leds });
+                    color.unwrap_or(palette.slot)
+                }
+            });
+            let colors: Vec<Color32> = colors.collect();
+            self.module(ui, module, body, &colors);
             let pick =
                 Rect::from_center_size(pos2(x, body.bottom() + 25.0), vec2(step * 0.76, 30.0));
             if self.pick(ui, module, pick).clicked() {
@@ -178,7 +228,13 @@ impl View {
                 .max_rect(hint)
                 .layout(Layout::top_down(Align::Center)),
         );
-        let text = self.texts.picked(self.model.picked(), count);
+        let text = if live && self.model.live.effect.mode.has_speed() {
+            self.texts.all_live.into()
+        } else if live {
+            self.texts.together.into()
+        } else {
+            self.texts.picked(self.model.picked(), count)
+        };
         hint.label(RichText::new(text).size(13.0).color(palette.case_ink));
     }
 
@@ -205,21 +261,30 @@ impl View {
         })
     }
 
-    fn module(&mut self, ui: &mut Ui, module: usize, body: Rect) {
+    /// The same for the effect of the PC, at a time since 1970.
+    fn live_color(&self, module: usize, led: u8, leds: u8, since: f64) -> Color32 {
+        let live = &self.model.live;
+        let place = Place {
+            module,
+            modules: self.model.modules.len(),
+            led,
+            leds,
+        };
+        live_color(&live.effect, place, live.played(since), live.senses())
+    }
+
+    fn module(&mut self, ui: &mut Ui, module: usize, body: Rect, colors: &[Color32]) {
         let palette = palette(ui);
         let Some(state) = self.model.modules.get(module) else {
             return;
         };
-        let (leds, picked) = (state.leds, state.picked);
-        let paints = picked && self.model.choice.paints();
+        let live = self.model.tab == Tab::Pc;
+        let (leds, picked) = (state.leds, state.picked || live);
+        let paints = !live && picked && self.model.choice.paints();
         let bar = body.shrink2(vec2(6.0, 5.0));
-        let spots = (0..leds).map(|led| Spot { module, led, leds });
-        let colors: Vec<Color32> = spots
-            .map(|spot| self.color(spot).unwrap_or(palette.slot))
-            .collect();
 
         let painter = ui.painter().clone();
-        glow(&painter, bar, &colors);
+        glow(&painter, bar, colors);
         painter.rect_filled(body, 3, METAL[1]);
         for edge in [body.left(), body.right()] {
             painter.vline(edge, body.y_range(), Stroke::new(2.0, METAL[0]));
@@ -237,7 +302,7 @@ impl View {
                 self.painted_led(ui, module, led, rect, color);
             }
         } else {
-            gradient(&painter, bar, &colors, false);
+            gradient(&painter, bar, colors, false);
         }
         if !picked {
             painter.rect_filled(body, 3, palette.case.gamma_multiply(0.5));
@@ -273,12 +338,19 @@ impl View {
         let palette = palette(ui);
         let state = &self.model.modules[module];
         let number = (module + 1).to_string();
+        // The effects of the PC go through all the modules.
+        let (picked, sense) = match self.model.tab {
+            Tab::Chip => (state.picked, Sense::click()),
+            Tab::Pc => (true, Sense::hover()),
+        };
         let response = ui
-            .interact(rect, ui.scope_id().with(("pick", module)), Sense::click())
+            .interact(rect, ui.scope_id().with(("pick", module)), sense)
             .on_hover_text(state.address.to_string());
         let name = format!("{} {number}", self.texts.module);
-        response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, state.picked, &name));
-        let ink = if state.picked {
+        response.widget_info(|| {
+            WidgetInfo::selected(Role::CheckBox, sense.senses_click(), picked, &name)
+        });
+        let ink = if picked {
             ui.painter().rect_filled(rect, RADIUS, palette.case_ink);
             palette.case
         } else {
@@ -304,7 +376,16 @@ impl View {
         for kind in self.model.kinds().collect::<Vec<_>>() {
             let sample = self.model.choice.sample(kind);
             let picked = self.model.choice.kind == kind;
-            if effect_row(ui, self.texts.kind(kind), &sample, picked, time).clicked() {
+            let colors = (0..ROW_LEDS).map(|led| {
+                let spot = Spot {
+                    module: 0,
+                    led,
+                    leds: ROW_LEDS,
+                };
+                color32(preview::led(&sample, spot, time))
+            });
+            let colors: Vec<Color32> = colors.collect();
+            if effect_row(ui, self.texts.kind(kind), &colors, picked).clicked() {
                 self.model.choice.kind = kind;
             }
         }
@@ -329,27 +410,166 @@ impl View {
             ui.add_space(10.0);
         }
         if kind.has_speed() {
-            let label = title(ui, texts.speed);
-            let mut step = Speed::ALL
-                .iter()
-                .position(|&speed| speed == choice.speed)
-                .unwrap_or_default();
-            slider(ui, Slider::new(&mut step, 0..=Speed::ALL.len() - 1)).labelled_by(label.id);
-            choice.speed = Speed::ALL[step];
-            ui.allocate_ui(vec2(ui.spacing().slider_width, 18.0), |ui| {
-                ui.horizontal(|ui| {
-                    ui.weak(RichText::new(texts.slow).small());
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.weak(RichText::new(texts.fast).small());
-                    });
-                });
-            });
-            ui.add_space(10.0);
+            choice.speed = speed(ui, texts, choice.speed);
         }
         if kind.has_direction() {
             title(ui, texts.direction);
             choice.reverse = pair(ui, choice.reverse, [texts.down, texts.up]);
         }
+    }
+
+    fn tabs(&mut self, ui: &mut Ui, place: Rect) {
+        let Palette {
+            ink, muted, line, ..
+        } = *palette(ui);
+        let stroke = Stroke::new(1.0, line);
+        ui.painter()
+            .hline(place.x_range(), place.bottom() - 0.5, stroke);
+        let names = [
+            (Tab::Chip, self.texts.tab_chip),
+            (Tab::Pc, self.texts.tab_pc),
+        ];
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 24.0;
+            for (tab, name) in names {
+                let picked = self.model.tab == tab;
+                let text = RichText::new(name).font(strong(15.0));
+                let text = text.color(if picked { ink } else { muted });
+                let button = Button::new(text)
+                    .frame(false)
+                    .min_size(vec2(0.0, TABS_HEIGHT));
+                let response = ui.add(button);
+                response.widget_info(|| WidgetInfo::selected(Role::Tab, true, picked, name));
+                let rect = response.rect;
+                if picked {
+                    let mark =
+                        Rect::from_x_y_ranges(rect.x_range(), rect.bottom() - 3.0..=rect.bottom());
+                    ui.painter().rect_filled(mark, CornerRadius::ZERO, ink);
+                }
+                focus_ring(ui, &response, rect.shrink2(vec2(-4.0, 8.0)), ink);
+                if response.clicked() {
+                    self.model.tab = tab;
+                }
+            }
+        });
+    }
+
+    fn live_list(&mut self, ui: &mut Ui, since: f64) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let live = &mut self.model.live;
+        for kind in live.kinds() {
+            let colors = live_row(live, kind, since);
+            let picked = live.effect.mode == kind;
+            if effect_row(ui, self.texts.live(kind), &colors, picked).clicked() {
+                live.effect.mode = kind;
+            }
+        }
+    }
+
+    fn live_options(&mut self, ui: &mut Ui, since: f64) {
+        let texts = self.texts;
+        let live = &mut self.model.live;
+        let kind = live.effect.mode;
+        ui.spacing_mut().item_spacing.y = 8.0;
+        if kind.has_colors() {
+            title(ui, texts.color);
+            // The words stand in the middle of the buttons.
+            let height = std::mem::replace(&mut ui.spacing_mut().interact_size.y, 30.0);
+            let [first, last] = &mut live.effect.colors;
+            if kind == LiveMode::Temperature {
+                for (color, name) in [(first, texts.cold), (last, texts.hot)] {
+                    ui.horizontal(|ui| {
+                        color_button(ui, name, color);
+                        ui.label(name);
+                    });
+                }
+                if let Some(degrees) = live.temperature() {
+                    let text = format!("{} {} °C", texts.processor, degrees.round());
+                    ui.weak(text);
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    for (color, name) in [(first, texts.from), (last, texts.to)] {
+                        ui.label(name);
+                        color_button(ui, name, color);
+                    }
+                });
+            }
+            ui.spacing_mut().interact_size.y = height;
+            ui.add_space(10.0);
+        }
+        if kind == LiveMode::Audio {
+            title(ui, texts.source);
+            for (place, source) in live.sources().into_iter().enumerate() {
+                let picked = live.effect.app == source.file;
+                if source_row(ui, texts, place, &source, picked).clicked() {
+                    live.follow(source.file);
+                }
+            }
+            if live.is_waiting()
+                && let Some(source) = live.sources().last()
+            {
+                ui.weak(format!("{} {}", source.name, texts.waiting));
+            }
+            ui.add_space(10.0);
+            let label = title(ui, texts.sensitivity);
+            let sensitivity = &mut live.effect.sensitivity;
+            slider(ui, Slider::new(sensitivity, 1..=5)).labelled_by(label.id);
+            ends(ui, texts.low, texts.high);
+            ui.weak(texts.audio_note);
+            ui.add_space(10.0);
+        }
+        let label = title(ui, texts.brightness);
+        let brightness = &mut live.effect.brightness;
+        slider(ui, Slider::new(brightness, 10..=100)).labelled_by(label.id);
+        ui.add_space(10.0);
+        if kind.has_speed() {
+            let wanted = speed(ui, texts, live.effect.speed);
+            if wanted != live.effect.speed {
+                live.set_speed(wanted, since);
+            }
+        }
+        if kind.has_direction() {
+            title(ui, texts.direction);
+            live.effect.reverse = pair(ui, live.effect.reverse, [texts.down, texts.up]);
+            ui.add_space(10.0);
+        }
+        if live.has_autostart {
+            ui.checkbox(&mut live.at_login, texts.at_login);
+        }
+    }
+
+    fn live_foot(&mut self, ui: &mut Ui) -> Option<Job> {
+        let texts = self.texts;
+        let mut job = None;
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().button_padding = vec2(14.0, 9.0);
+            let model = &mut self.model;
+            if !model.live.is_shown() {
+                ui.add_enabled_ui(model.can_play(), |ui| {
+                    if main_button(ui, texts.start).clicked() {
+                        job = model.play();
+                    }
+                });
+            }
+            if model.live.is_playing() {
+                let ink = palette(ui).ink;
+                let text = RichText::new(texts.stop).font(strong(15.0));
+                let button = Button::new(text).stroke(Stroke::new(1.0, ink));
+                if ui.add_enabled(model.can_stop(), button).clicked() {
+                    job = model.stop();
+                }
+            }
+            // The box for the next login changes nothing that the memory shows.
+            if job.is_none() && model.live.is_misunderstood() {
+                job = model.play();
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let notice = texts.notice(model.notice());
+                ui.label(RichText::new(notice).size(14.0));
+            });
+        });
+        job
     }
 
     fn colors(&mut self, ui: &mut Ui) {
@@ -381,13 +601,7 @@ impl View {
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size = vec2(40.0, 30.0);
             let Color { red, green, blue } = choice.color;
-            let mut parts = [red, green, blue];
-            let button = ui.color_edit_button_srgb(&mut parts);
-            button.widget_info(|| WidgetInfo::labeled(Role::ColorWell, true, texts.other_color));
-            if button.changed() {
-                let [red, green, blue] = parts;
-                choice.color = Color { red, green, blue };
-            }
+            color_button(ui, texts.other_color, &mut choice.color);
             let written = format!("#{red:02x}{green:02x}{blue:02x}");
             let mut text = self.typed.take().unwrap_or(written);
             let field = ui.add(TextEdit::singleline(&mut text).desired_width(80.0));
@@ -533,6 +747,126 @@ fn slider(ui: &mut Ui, slider: Slider<'_>) -> Response {
     .inner
 }
 
+/// What both ends of the slider above mean.
+fn ends(ui: &mut Ui, first: &str, last: &str) {
+    ui.allocate_ui(vec2(ui.spacing().slider_width, 18.0), |ui| {
+        ui.horizontal(|ui| {
+            ui.weak(RichText::new(first).small());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.weak(RichText::new(last).small());
+            });
+        });
+    });
+    ui.add_space(10.0);
+}
+
+fn speed(ui: &mut Ui, texts: &Texts, speed: Speed) -> Speed {
+    let label = title(ui, texts.speed);
+    let place = Speed::ALL.iter().position(|&known| known == speed);
+    let mut step = place.unwrap_or_default();
+    slider(ui, Slider::new(&mut step, 0..=Speed::ALL.len() - 1)).labelled_by(label.id);
+    ends(ui, texts.slow, texts.fast);
+    Speed::ALL[step]
+}
+
+/// Opens a picker of any colour.
+fn color_button(ui: &mut Ui, name: &str, color: &mut Color) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size = vec2(40.0, 30.0);
+        let mut parts = [color.red, color.green, color.blue];
+        let button = ui.color_edit_button_srgb(&mut parts);
+        button.widget_info(|| WidgetInfo::labeled(Role::ColorWell, true, name));
+        if button.changed() {
+            let [red, green, blue] = parts;
+            *color = Color { red, green, blue };
+        }
+    });
+}
+
+/// A sound to follow, with its level now.
+fn source_row(ui: &mut Ui, texts: &Texts, place: usize, source: &Source, picked: bool) -> Response {
+    /// Below this level nobody hears anything.
+    const SILENT: f64 = 0.002;
+    const METER: Vec2 = vec2(56.0, 4.0);
+    let palette = palette(ui);
+    let width = ui.available_width().min(300.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+    let id = ui.scope_id().with(("source", place));
+    let response = ui.interact(rect, id, Sense::click());
+    let name = match source.file {
+        Some(_) => source.name.as_str(),
+        None => texts.all_sound,
+    };
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, picked, name));
+    let ink = if picked {
+        ui.painter().rect_filled(rect, RADIUS, palette.ink);
+        palette.panel
+    } else {
+        let fill = if response.hovered() {
+            palette.hover
+        } else {
+            palette.raised
+        };
+        ui.painter().rect_filled(rect, RADIUS, fill);
+        palette.ink
+    };
+    let inside = rect.shrink2(vec2(10.0, 0.0));
+    let painter = ui
+        .painter()
+        .with_clip_rect(inside.with_max_x(inside.right() - METER.x - 8.0));
+    let font = FontId::proportional(14.0);
+    painter.text(inside.left_center(), Align2::LEFT_CENTER, name, font, ink);
+    let state = match source.level {
+        None => Some(texts.closed),
+        Some(level) if level < SILENT => Some(texts.silent),
+        Some(_) => None,
+    };
+    let painter = ui.painter();
+    if let Some(state) = state {
+        let font = FontId::proportional(13.0);
+        let ink = ink.gamma_multiply(0.75);
+        painter.text(
+            inside.right_center(),
+            Align2::RIGHT_CENTER,
+            state,
+            font,
+            ink,
+        );
+    } else {
+        let corner = inside.right_center() - vec2(METER.x, METER.y / 2.0);
+        let meter = Rect::from_min_size(corner, METER);
+        painter.rect_filled(meter, 2, ink.gamma_multiply(0.22));
+        let level = source.level.unwrap_or_default() as f32;
+        painter.rect_filled(meter.with_max_x(meter.left() + METER.x * level), 2, ink);
+    }
+    focus_ring(ui, &response, rect, palette.muted);
+    response
+}
+
+/// The picture next to the name of an effect of the PC: from the bottom of the first module, over
+/// all of them when the effect does.
+fn live_row(live: &Live, kind: LiveMode, since: f64) -> Vec<Color32> {
+    let effect = LiveEffect {
+        mode: kind,
+        ..live.effect.clone()
+    };
+    let color = |led: u8| {
+        let place = Place {
+            module: usize::from(if kind.has_speed() { led / 2 } else { 0 }),
+            modules: 4,
+            led: ROW_LEDS - 1 - led,
+            leds: ROW_LEDS,
+        };
+        live_color(&effect, place, live.played(since), live.senses())
+    };
+    (0..ROW_LEDS).map(color).collect()
+}
+
+fn live_color(effect: &LiveEffect, place: Place, seconds: f64, senses: &Senses) -> Color32 {
+    let shade = shade(effect, place, seconds, senses);
+    color32(preview::live(effect.mode, shade))
+}
+
 /// Two choices side by side; gives whether the second one is taken.
 fn pair(ui: &mut Ui, second: bool, names: [&str; 2]) -> bool {
     let palette = palette(ui);
@@ -617,8 +951,7 @@ fn wheel(painter: &egui::Painter, rect: Rect) {
     painter.add(mesh);
 }
 
-fn effect_row(ui: &mut Ui, name: &str, sample: &Effect, picked: bool, time: f64) -> Response {
-    const LEDS: u8 = 8;
+fn effect_row(ui: &mut Ui, name: &str, colors: &[Color32], picked: bool) -> Response {
     let palette = palette(ui);
     let size = vec2(ui.available_width(), 32.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -633,15 +966,7 @@ fn effect_row(ui: &mut Ui, name: &str, sample: &Effect, picked: bool, time: f64)
         palette.ink
     };
     let bar = Rect::from_center_size(pos2(rect.left() + 31.0, rect.center().y), vec2(46.0, 10.0));
-    let spot = |led| Spot {
-        module: 0,
-        led,
-        leds: LEDS,
-    };
-    let colors: Vec<Color32> = (0..LEDS)
-        .map(|led| color32(preview::led(sample, spot(led), time)))
-        .collect();
-    gradient(ui.painter(), bar, &colors, true);
+    gradient(ui.painter(), bar, colors, true);
     let at = pos2(bar.right() + 10.0, rect.center().y);
     let font = FontId::proportional(15.0);
     ui.painter().text(at, Align2::LEFT_CENTER, name, font, ink);
@@ -713,27 +1038,36 @@ fn color32(color: Color) -> Color32 {
 mod tests {
     use dimmglow_core::bus::Address;
     use dimmglow_core::ene::Controller;
+    use dimmglow_live::control::State;
     use eframe::egui::{Key, Theme};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
+    use crate::live::tests::{playing, sound};
     use crate::look;
     use crate::text::Language;
 
     struct Desk {
         view: View,
         wishes: Vec<Wish>,
+        /// What the PC plays, for the window that asks from time to time.
+        live: State,
     }
 
     type Screen = Harness<'static, Desk>;
 
     fn screen(report: Report) -> Screen {
         let mut view = View::new(Language::English.texts());
+        let live = match &report {
+            Report::Found { live, .. } => live.clone(),
+            _ => State::default(),
+        };
         view.receive(report, 0.0);
         let desk = Desk {
             view,
             wishes: Vec::new(),
+            live,
         };
         let mut screen = Harness::builder()
             .with_size(vec2(900.0, 620.0))
@@ -744,7 +1078,11 @@ mod tests {
                     // The harness leaves a margin that the real window does not have.
                     let window = ui.ctx().content_rect();
                     let wish = desk.view.show(&mut part(ui, "window", window));
-                    desk.wishes.extend(wish);
+                    if wish == Some(Wish::Do(Job::Watch)) {
+                        desk.view.receive(Report::Live(desk.live.clone()), 0.0);
+                    } else {
+                        desk.wishes.extend(wish);
+                    }
                 },
                 desk,
             );
@@ -767,6 +1105,7 @@ mod tests {
         Report::Found {
             controllers: vec![controller(0x70), controller(0x71)],
             untested: untested.map(Into::into),
+            live: State::default(),
         }
     }
 
@@ -1333,6 +1672,7 @@ mod tests {
         Report::Found {
             controllers: controllers.collect(),
             untested: None,
+            live: State::default(),
         }
     }
 
@@ -1375,7 +1715,7 @@ mod tests {
         let at = |name: &str| screen.get_by_label(name).rect();
         let margin = CASE_WIDTH + MARGIN;
         let explain = at(Language::English.texts().explain);
-        assert!(near(explain.left(), margin) && near(explain.top(), MARGIN));
+        assert!(near(explain.left(), margin) && near(explain.top(), TABS_HEIGHT + MARGIN));
         let row = at("Rainbow");
         assert!(near(row.left(), margin - 8.0) && near(row.width(), LIST_WIDTH + 16.0));
         assert!(near(row.height(), 32.0) && near(at("Wave").top(), row.bottom()));
@@ -1607,5 +1947,387 @@ mod tests {
             assert!(mesh.is_valid());
             assert_eq!(mesh.calc_bounds(), rect);
         }
+    }
+
+    /// The window on its second tab, with everything that a system can offer.
+    fn live_screen(state: State) -> Screen {
+        let Report::Found { controllers, .. } = found(None) else {
+            unreachable!()
+        };
+        let mut screen = screen(Report::Found {
+            controllers,
+            untested: None,
+            live: state,
+        });
+        let live = &mut screen.state_mut().view.model.live;
+        (live.has_sound, live.has_autostart) = (true, true);
+        live.at_login |= !live.is_playing();
+        click(&mut screen, Role::Tab, "Animated by the PC");
+        screen
+    }
+
+    fn answer(screen: &mut Screen, report: Report) {
+        let desk = screen.state_mut();
+        if let Report::Live(live) | Report::Found { live, .. } = &report {
+            desk.live = live.clone();
+        }
+        desk.view.receive(report, 0.0);
+        screen.run_steps(2);
+    }
+
+    /// What the last wish asks the PC to play.
+    fn played(screen: &Screen) -> control::Wish {
+        match screen.state().wishes.last() {
+            Some(Wish::Do(Job::Play(wish))) => wish.clone(),
+            other => panic!("expected an effect, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_second_tab_shows_only_the_settings_that_the_effect_has() {
+        let mut screen = live_screen(State::default());
+        let texts = Language::English.texts();
+        assert!(sees(&screen, texts.explain_pc) && sees(&screen, texts.all_live));
+        assert!(!sees(&screen, texts.explain));
+        for kind in LiveMode::ALL {
+            pick(&mut screen, texts.live(kind));
+            assert_eq!(model(&screen).live.effect.mode, kind);
+            let chosen = LiveMode::ALL.map(|kind| {
+                let row = screen.get_by_role_and_label(Role::RadioButton, texts.live(kind));
+                row.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+            });
+            assert_eq!(chosen, LiveMode::ALL.map(|other| other == kind));
+            assert_eq!(sees(&screen, texts.all_live), kind.has_speed());
+            assert_eq!(sees(&screen, texts.together), !kind.has_speed());
+            let shown = [
+                texts.color,
+                texts.brightness,
+                texts.speed,
+                texts.direction,
+                texts.source,
+                texts.sensitivity,
+                texts.cold,
+                texts.from,
+                texts.at_login,
+            ]
+            .map(|title| screen.query_all_by_label(title).next().is_some());
+            let sound = kind == LiveMode::Audio;
+            let expected = [
+                kind.has_colors(),
+                true,
+                kind.has_speed(),
+                kind.has_direction(),
+                sound,
+                sound,
+                kind == LiveMode::Temperature,
+                sound || kind == LiveMode::Gradient,
+                true,
+            ];
+            assert_eq!(shown, expected, "{}", kind.name());
+        }
+        click(&mut screen, Role::Tab, "On its own");
+        assert!(sees(&screen, texts.explain) && !sees(&screen, texts.explain_pc));
+    }
+
+    #[test]
+    fn a_system_only_shows_what_it_can_do() {
+        let mut screen = live_screen(State::default());
+        let texts = Language::English.texts();
+        let live = &mut screen.state_mut().view.model.live;
+        (live.has_sound, live.has_autostart) = (false, false);
+        screen.run_steps(2);
+        let sound = texts.live(LiveMode::Audio);
+        let row = screen.query_by_role_and_label(Role::RadioButton, sound);
+        assert!(row.is_none() && !sees(&screen, texts.at_login));
+    }
+
+    #[test]
+    fn the_pc_starts_and_stops_what_is_chosen() {
+        let mut screen = live_screen(State::default());
+        pick(&mut screen, "Continuous wave");
+        pick(&mut screen, "Downwards");
+        click(&mut screen, Role::CheckBox, "Start again when I sign in");
+        assert!(sees(&screen, "Preview only"));
+        assert!(
+            screen
+                .query_by_role_and_label(Role::Button, "Stop")
+                .is_none()
+        );
+        click(&mut screen, Role::Button, "Start");
+        let wish = played(&screen);
+        assert_eq!(wish.effect, LiveEffect::new(LiveMode::Wave));
+        assert!(!wish.at_login && !wish.accept_untested);
+        assert!(sees(&screen, "Sending"));
+        click(&mut screen, Role::Button, "Start");
+        assert_eq!(screen.state().wishes.len(), 1, "one change at a time");
+
+        answer(&mut screen, Report::Live(playing(LiveMode::Wave)));
+        assert!(sees(&screen, "Running"));
+        assert!(
+            screen
+                .query_by_role_and_label(Role::Button, "Start")
+                .is_none()
+        );
+        // Another choice can replace it, or it can stop.
+        pick(&mut screen, "Upwards");
+        assert!(sees(&screen, "Preview only"));
+        assert!(
+            screen
+                .query_by_role_and_label(Role::Button, "Start")
+                .is_some()
+        );
+        click(&mut screen, Role::Button, "Stop");
+        assert_eq!(screen.state().wishes.last(), Some(&Wish::Do(Job::Stop)));
+        answer(&mut screen, found(None));
+        assert_eq!(model(&screen).tab, Tab::Pc);
+        assert!(
+            screen
+                .query_by_role_and_label(Role::Button, "Stop")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_box_of_the_login_works_while_the_effect_plays() {
+        let mut screen = live_screen(playing(LiveMode::Wave));
+        assert!(screen.state().wishes.is_empty());
+        click(&mut screen, Role::CheckBox, "Start again when I sign in");
+        assert!(played(&screen).at_login);
+        let mut state = playing(LiveMode::Wave);
+        state.settings.as_mut().unwrap().at_login = true;
+        answer(&mut screen, Report::Live(state));
+        screen.run_steps(3);
+        assert_eq!(screen.state().wishes.len(), 1);
+    }
+
+    #[test]
+    fn a_program_to_follow_is_picked_in_a_list() {
+        let mut screen = live_screen(State::default());
+        pick(&mut screen, "Sound");
+        let sense = |screen: &mut Screen, sensed: Sensed, now| {
+            screen.state_mut().view.model.live.sense(sensed, now);
+            screen.run_steps(2);
+        };
+        sense(
+            &mut screen,
+            sound(0.5, &[("Game", 0.5), ("Voice", 0.0)]),
+            10.0,
+        );
+        pick(&mut screen, "Game");
+        let app = |screen: &Screen| model(screen).live.effect.app.clone();
+        assert_eq!(app(&screen), Some("game.exe".into()));
+        assert!(!sees(&screen, "is closed"));
+        for tenth in 101..120 {
+            let voice = sound(0.0, &[("Voice", 0.0)]);
+            sense(&mut screen, voice, f64::from(tenth) / 10.0);
+        }
+        assert!(sees(&screen, "Game is closed"));
+        pick(&mut screen, "All the sound of the PC");
+        assert_eq!(app(&screen), None);
+        assert!(!sees(&screen, "is closed"));
+    }
+
+    #[test]
+    fn a_new_speed_leaves_the_preview_of_the_pc_where_it_is() {
+        let mut screen = live_screen(State::default());
+        let live = &mut screen.state_mut().view.model.live;
+        let turn = |live: &crate::live::Live, now| {
+            live.played(now) * dimmglow_core::live::pace(live.effect.speed)
+        };
+        let now = control::now() + 100.0;
+        let before = turn(live, now);
+        live.set_speed(Speed::Slowest, now);
+        assert!((turn(live, now) - before).abs() < 1e-6);
+        let label = Language::English.texts().speed;
+        let row = screen.get_by_role_and_label(Role::Slider, label);
+        row.focus();
+        screen.run_steps(2);
+        screen.key_press(Key::ArrowRight);
+        screen.run_steps(2);
+        assert_eq!(model(&screen).live.effect.speed, Speed::Slow);
+    }
+
+    #[test]
+    fn words_stand_in_the_middle_of_their_colors() {
+        let mut screen = live_screen(State::default());
+        pick(&mut screen, "Moving gradient");
+        for name in ["From", "To"] {
+            let middle = |role| screen.get_by_role_and_label(role, name).rect().center().y;
+            assert!(near(middle(Role::Label), middle(Role::ColorWell)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_temperature_is_told() {
+        let mut screen = live_screen(State::default());
+        pick(&mut screen, "Temperature");
+        assert!(!sees(&screen, "Processor"));
+        let sensed = Sensed {
+            temperature: Some(51.6),
+            ..Sensed::default()
+        };
+        screen.state_mut().view.model.live.sense(sensed, 10.0);
+        screen.run_steps(2);
+        assert!(sees(&screen, "Processor: 52 °C"));
+    }
+
+    #[test]
+    fn the_modules_shine_as_the_pc_says() {
+        let mut screen = live_screen(State::default());
+        pick(&mut screen, "Temperature");
+        let live = &mut screen.state_mut().view.model.live;
+        let blue = live.effect.colors[0];
+        // Below the cold end, all the LEDs have the first colour.
+        live.sense(
+            Sensed {
+                temperature: Some(20.0),
+                ..Sensed::default()
+            },
+            10.0,
+        );
+        screen.run_steps(2);
+        for name in ["Module 1", "Module 2"] {
+            assert!(lit(&screen, name, color32(blue)) > 0, "{name}");
+        }
+        // They all take part, so nobody can leave one out.
+        screen
+            .get_by_role_and_label(Role::CheckBox, "Module 1")
+            .click();
+        screen.run_steps(2);
+        assert!(model(&screen).modules[0].picked);
+    }
+
+    #[test]
+    fn a_failure_of_the_pc_can_be_tried_again() {
+        let mut screen = live_screen(State::default());
+        click(&mut screen, Role::Button, "Start");
+        answer(&mut screen, Report::Failed(Failure::Rival));
+        assert!(sees(&screen, Language::English.texts().rival));
+        click(&mut screen, Role::Button, "Try again");
+        assert_eq!(screen.state().wishes.len(), 2);
+        played(&screen);
+    }
+
+    /// The filled rectangles with this colour.
+    fn filled(screen: &Screen, color: Color32) -> Vec<Rect> {
+        let rects = shapes(screen).filter_map(|shape| match shape {
+            egui::Shape::Rect(shape) if shape.fill == color => Some(shape.rect),
+            _ => None,
+        });
+        rects.collect()
+    }
+
+    #[test]
+    fn a_line_marks_the_open_tab() {
+        let mut screen = screen(found(None));
+        let ink = look::LIGHT.ink;
+        for name in ["Animated by the PC", "On its own"] {
+            click(&mut screen, Role::Tab, name);
+            let tab = screen.get_by_role_and_label(Role::Tab, name).rect();
+            let marks = filled(&screen, ink).into_iter();
+            let marks: Vec<Rect> = marks.filter(|mark| near(mark.height(), 3.0)).collect();
+            assert_eq!(marks.len(), 1, "{name}");
+            assert!(near(marks[0].left(), tab.left()) && near(marks[0].right(), tab.right()));
+            assert!(near(marks[0].bottom(), TABS_HEIGHT), "{marks:?}");
+        }
+        let line = shapes(&screen).any(|shape| match shape {
+            egui::Shape::LineSegment { points, .. } => {
+                // Inside the row of the tabs, where nothing covers it.
+                points[0].y < TABS_HEIGHT
+                    && near(points[0].y, TABS_HEIGHT)
+                    && near(points[0].x, CASE_WIDTH)
+                    && near(points[1].x, 900.0)
+            }
+            _ => false,
+        });
+        assert!(line, "the tabs stand on a line");
+    }
+
+    #[test]
+    fn the_picture_of_an_effect_goes_over_the_modules() {
+        let mut live = Live::default();
+        live.sense(sound(0.5, &[]), 10.0);
+        let since = 1234.5;
+        for kind in [LiveMode::Rainbow, LiveMode::Wave, LiveMode::Gradient] {
+            let places = [
+                (0, 7),
+                (0, 6),
+                (1, 5),
+                (1, 4),
+                (2, 3),
+                (2, 2),
+                (3, 1),
+                (3, 0),
+            ];
+            let effect = LiveEffect {
+                mode: kind,
+                ..live.effect.clone()
+            };
+            let expected = places.map(|(module, led)| {
+                let place = Place {
+                    module,
+                    modules: 4,
+                    led,
+                    leds: 8,
+                };
+                live_color(&effect, place, live.played(since), live.senses())
+            });
+            assert_eq!(live_row(&live, kind, since), expected, "{}", kind.name());
+        }
+        // The sound rises from the left to the right.
+        let sound = live_row(&live, LiveMode::Audio, since);
+        assert_eq!(sound[0], color32(live.effect.colors[0]));
+        assert_eq!(sound[7], Color32::BLACK);
+    }
+
+    #[test]
+    fn a_meter_shows_how_loud_a_program_is() {
+        let mut screen = live_screen(State::default());
+        pick(&mut screen, "Sound");
+        let live = &mut screen.state_mut().view.model.live;
+        live.sense(sound(0.75, &[("Game", 0.5), ("Voice", 0.001)]), 10.0);
+        screen.run_steps(2);
+        let meters = |screen: &Screen, name: &str, color: Color32| {
+            let row = screen.get_by_role_and_label(Role::RadioButton, name).rect();
+            let rects = filled(screen, color).into_iter();
+            let inside = rects.filter(|rect| row.contains_rect(*rect) && near(rect.height(), 4.0));
+            let widths = inside.map(|rect| {
+                assert!(near(rect.left(), row.right() - 66.0), "{rect:?} in {row:?}");
+                assert!(near(rect.center().y, row.center().y), "{rect:?} in {row:?}");
+                rect.width()
+            });
+            let widths: Vec<f32> = widths.collect();
+            widths
+        };
+        let palette = &look::LIGHT;
+        let all = "All the sound of the PC";
+        // The picked row has the colours the other way round.
+        assert_eq!(meters(&screen, all, palette.panel), [42.0]);
+        assert_eq!(meters(&screen, "Game", palette.ink), [28.0]);
+        assert!(
+            meters(&screen, "Voice", palette.ink).is_empty(),
+            "nobody hears it"
+        );
+        let rows = [all, "Game", "Voice"].map(|name| {
+            let row = screen.get_by_role_and_label(Role::RadioButton, name);
+            row.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+        });
+        assert_eq!(rows, [true, false, false]);
+
+        // A long name ends before the meter.
+        let row = screen
+            .get_by_role_and_label(Role::RadioButton, "Game")
+            .rect();
+        let clips = screen
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Game" => Some(shape.clip_rect),
+                _ => None,
+            });
+        let ends: Vec<f32> = clips.map(|clip| clip.right()).collect();
+        assert_eq!(ends.len(), 1);
+        assert!(near(ends[0], row.right() - 74.0), "{ends:?} in {row:?}");
     }
 }

@@ -4,6 +4,7 @@
 
 pub mod clock;
 pub mod helper;
+pub mod live;
 pub mod look;
 pub mod machine;
 pub mod model;
@@ -17,16 +18,18 @@ use std::time::Instant;
 
 use eframe::egui::{self, IconData, ViewportBuilder, vec2};
 
+use live::Sensed;
 use machine::{Job, Report};
 use text::Language;
 use view::{View, Wish};
 
 /// Opens the window. `work` runs on a thread of its own, and gives what answers the jobs there, one
-/// after the other. `open` shows the page at an address to the user.
-pub fn run<A: FnMut(&Job) -> Report>(
+/// after the other. So does `sense` with what tells how loud and how warm the PC is. `open` shows the page at an address to the user.
+pub fn run<A: FnMut(&Job) -> Report, S: FnMut() -> Sensed>(
     language: Language,
     font: Option<Vec<u8>>,
     work: impl FnOnce() -> A + Send + 'static,
+    sense: impl FnOnce() -> S + Send + 'static,
     open: impl Fn(&str) + 'static,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -39,7 +42,7 @@ pub fn run<A: FnMut(&Job) -> Report>(
     };
     let start = move |context: &eframe::CreationContext<'_>| {
         look::install(&context.egui_ctx, font);
-        let window = Window::new(language, context.egui_ctx.clone(), work, open);
+        let window = Window::new(language, context.egui_ctx.clone(), work, sense, open);
         Ok(Box::new(window) as Box<dyn eframe::App>)
     };
     eframe::run_native("dimmglow", options, Box::new(start))
@@ -50,14 +53,19 @@ struct Window {
     jobs: Sender<Job>,
     /// What came back, and when.
     reports: Receiver<(Report, Instant)>,
+    /// Asks what the PC feels, and whether an answer is on its way.
+    curious: Sender<()>,
+    sensed: Receiver<Sensed>,
+    sensing: bool,
     open: Box<dyn Fn(&str)>,
 }
 
 impl Window {
-    fn new<A: FnMut(&Job) -> Report>(
+    fn new<A: FnMut(&Job) -> Report, S: FnMut() -> Sensed>(
         language: Language,
         ctx: egui::Context,
         work: impl FnOnce() -> A + Send + 'static,
+        sense: impl FnOnce() -> S + Send + 'static,
         open: impl Fn(&str) + 'static,
     ) -> Self {
         let (jobs, inbox) = channel();
@@ -71,10 +79,23 @@ impl Window {
                 ctx.request_repaint();
             }
         });
+        let (curious, questions) = channel();
+        let (answers, sensed) = channel();
+        thread::spawn(move || {
+            let mut sense = sense();
+            for () in questions {
+                if answers.send(sense()).is_err() {
+                    break;
+                }
+            }
+        });
         let mut window = Self {
             view: View::new(language.texts()),
             jobs,
             reports,
+            curious,
+            sensed,
+            sensing: false,
             open: Box::new(open),
         };
         let first = window.view.model.look();
@@ -93,6 +114,13 @@ impl eframe::App for Window {
         let now = ui.input(|input| input.time);
         while let Ok((report, at)) = self.reports.try_recv() {
             self.view.receive(report, now - at.elapsed().as_secs_f64());
+        }
+        while let Ok(sensed) = self.sensed.try_recv() {
+            self.sensing = false;
+            self.view.sense(sensed);
+        }
+        if self.view.is_curious() && !self.sensing {
+            self.sensing = self.curious.send(()).is_ok();
         }
         match self.view.show(ui) {
             Some(Wish::Do(job)) => self.ask(job),
@@ -149,7 +177,13 @@ mod tests {
         let open = move |address: &str| pages.borrow_mut().push(address.to_owned());
         let mut window = Harness::new_eframe(|context| {
             look::install(&context.egui_ctx, None);
-            Window::new(Language::English, context.egui_ctx.clone(), || answer, open)
+            Window::new(
+                Language::English,
+                context.egui_ctx.clone(),
+                || answer,
+                || Sensed::default,
+                open,
+            )
         });
         let mut wait_for = |button: &str| {
             for _ in 0..500 {
@@ -180,7 +214,13 @@ mod tests {
         let mut window = Harness::new_eframe(|context| {
             look::install(&context.egui_ctx, None);
             let silent = || |_: &Job| Report::Heard(vec![]);
-            Window::new(Language::English, context.egui_ctx.clone(), silent, |_| ())
+            Window::new(
+                Language::English,
+                context.egui_ctx.clone(),
+                silent,
+                || Sensed::default,
+                |_| (),
+            )
         });
         let (reports, inbox) = channel();
         window.state_mut().reports = inbox;
@@ -198,6 +238,7 @@ mod tests {
         let found = Report::Found {
             controllers: vec![playing],
             untested: None,
+            live: dimmglow_live::control::State::default(),
         };
         let now = Instant::now();
         reports.send((found, now)).unwrap();
@@ -242,5 +283,61 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn it_listens_to_the_pc_only_for_the_second_tab() {
+        use dimmglow_core::live::Heard;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let asked = Arc::new(AtomicU32::new(0));
+        let count = asked.clone();
+        let (go, gate) = channel::<()>();
+        let sense = move || {
+            move || {
+                count.fetch_add(1, Ordering::Relaxed);
+                // Nothing comes back before the test says so.
+                let _ = gate.recv();
+                Sensed {
+                    sound: Heard::default(),
+                    temperature: Some(52.0),
+                }
+            }
+        };
+        let mut window = Harness::new_eframe(|context| {
+            look::install(&context.egui_ctx, None);
+            Window::new(
+                Language::English,
+                context.egui_ctx.clone(),
+                || |_: &Job| Report::Heard(vec![]),
+                sense,
+                |_| (),
+            )
+        });
+        let rest = || thread::sleep(Duration::from_millis(50));
+        let model = &mut window.state_mut().view.model;
+        model.tab = model::Tab::Pc;
+        window.run_steps(3);
+        rest();
+        assert_eq!(asked.load(Ordering::Relaxed), 0, "nothing shows yet");
+        let model = &mut window.state_mut().view.model;
+        (model.screen, model.tab) = (model::Screen::Ready, model::Tab::Chip);
+        window.run_steps(3);
+        rest();
+        assert_eq!(
+            asked.load(Ordering::Relaxed),
+            0,
+            "nobody asks on the first tab"
+        );
+
+        window.state_mut().view.model.tab = model::Tab::Pc;
+        window.run_steps(5);
+        go.send(()).unwrap();
+        rest();
+        window.run_steps(1);
+        let temperature = window.state().view.model.live.temperature();
+        assert_eq!(temperature, Some(52.0));
+        rest();
+        assert_eq!(asked.load(Ordering::Relaxed), 2, "one question at a time");
     }
 }

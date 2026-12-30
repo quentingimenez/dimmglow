@@ -7,6 +7,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{PCWSTR, w};
 
+/// The one around the registers of an AMD processor.
+const PCI: PCWSTR = w!("Global\\Access_PCI");
 const SMBUS: PCWSTR = w!("Global\\Access_SMBUS.HTP.Method");
 
 pub struct Mutex(HANDLE);
@@ -17,6 +19,10 @@ pub struct Held<'a>(&'a Mutex);
 impl Mutex {
     pub fn smbus() -> windows::core::Result<Self> {
         Self::named(SMBUS)
+    }
+
+    pub fn pci() -> windows::core::Result<Self> {
+        Self::named(PCI)
     }
 
     fn named(name: PCWSTR) -> windows::core::Result<Self> {

@@ -1,6 +1,7 @@
 //! Command line of DimmGlow.
 
 mod chip;
+mod live;
 mod status;
 
 use std::error::Error;
@@ -12,8 +13,9 @@ use dimmglow_core::effect::{Effect, Mode};
 use dimmglow_core::kit;
 use dimmglow_core::session::SETTLE;
 use dimmglow_core::smbios::MemoryModule;
+use dimmglow_live::control::{Control, Host};
 
-/// Lighting of G.SKILL memory, without a resident program.
+/// Lighting of G.SKILL memory, without a resident program for the effects of the memory.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -29,12 +31,16 @@ enum Command {
     Chip(chip::ChipArgs),
     /// Turn the lighting off
     Off(chip::TargetArgs),
+    /// Play an effect that the PC animates, until another command stops it
+    #[command(subcommand)]
+    Live(live::LiveCommand),
 }
 
 /// A command whose arguments make sense.
 enum Task {
     Status,
     Change(Effect, chip::TargetArgs),
+    Live(live::LiveCommand),
 }
 
 impl Command {
@@ -43,6 +49,7 @@ impl Command {
             Self::Status => Task::Status,
             Self::Chip(args) => Task::Change(args.effect()?, args.target),
             Self::Off(target) => Task::Change(Effect::new(Mode::Off, vec![], None, false)?, target),
+            Self::Live(command) => Task::Live(command),
         })
     }
 }
@@ -53,34 +60,50 @@ impl Task {
         self,
         modules: &[MemoryModule],
         open: impl FnOnce() -> Result<B, E>,
+        control: &Control<impl Host>,
     ) -> Result<String, Box<dyn Error>> {
         kit::require_gskill(modules)?;
         match self {
+            Self::Live(command) => command.run(modules, control),
             Self::Status => Ok(status::run(modules, &mut open()?)?),
             Self::Change(effect, target) => {
-                if !target.accept_untested {
-                    kit::require_tested(modules).map_err(|error| {
-                        format!("{error}. To try it anyway, add --accept-untested")
-                    })?;
-                }
+                require_tested(modules, target.accept_untested)?;
+                // Both would write to the memory.
+                control.stop()?;
                 chip::run(&mut open()?, &effect, &target, SETTLE)
             }
         }
     }
 }
 
+fn require_tested(modules: &[MemoryModule], accepted: bool) -> Result<(), String> {
+    if accepted {
+        return Ok(());
+    }
+    kit::require_tested(modules)
+        .map_err(|error| format!("{error}. To try it anyway, add --accept-untested"))
+}
+
 #[cfg(windows)]
 fn run(command: Command) -> Result<String, Box<dyn Error>> {
     use dimmglow_windows::{WindowsBus, memory_modules};
 
-    command.check()?.run(&memory_modules(), WindowsBus::open)
+    command.check()?.run(
+        &memory_modules(),
+        WindowsBus::open,
+        &dimmglow_live::control(),
+    )
 }
 
 #[cfg(target_os = "linux")]
 fn run(command: Command) -> Result<String, Box<dyn Error>> {
     use dimmglow_linux::{LinuxBus, memory_modules};
 
-    command.check()?.run(&memory_modules()?, LinuxBus::open)
+    command.check()?.run(
+        &memory_modules()?,
+        LinuxBus::open,
+        &dimmglow_live::control(),
+    )
 }
 
 fn main() -> ExitCode {
@@ -101,10 +124,15 @@ mod tests {
     use std::convert::Infallible;
 
     use dimmglow_core::fake::{FakeBus, FakeChip};
+    use dimmglow_live::fake::Resident;
 
     use super::*;
 
     fn run_line(line: &str, manufacturer: &str) -> Result<String, String> {
+        run_with(line, manufacturer, &Resident::new())
+    }
+
+    fn run_with(line: &str, manufacturer: &str, resident: &Resident) -> Result<String, String> {
         let modules = [MemoryModule {
             bank: "BANK 0".into(),
             slot: "DIMM 1".into(),
@@ -114,7 +142,11 @@ mod tests {
         let words = ["dimmglow"].into_iter().chain(line.split_whitespace());
         let bus = FakeBus::default().with(0x70, FakeChip::new("AUDA0-E6K5-0101", 8));
         let task = Cli::try_parse_from(words).unwrap().command.check();
-        task.and_then(|task| task.run(&modules, || Ok::<_, Infallible>(bus)))
+        let open = || {
+            assert!(!resident.plays(), "both write to the memory");
+            Ok::<_, Infallible>(bus)
+        };
+        task.and_then(|task| task.run(&modules, open, &resident.control()))
             .map_err(|error| error.to_string())
     }
 
@@ -122,7 +154,9 @@ mod tests {
     fn the_bus_stays_closed_without_gskill_memory() {
         let modules = [];
         let open = || -> Result<FakeBus, Infallible> { panic!("the bus was opened") };
-        assert!(Task::Status.run(&modules, open).is_err());
+        let resident = Resident::new();
+        let control = resident.control();
+        assert!(Task::Status.run(&modules, open, &control).is_err());
     }
 
     #[test]
@@ -150,5 +184,20 @@ mod tests {
             run_line("chip rainbow ff0000", "Corsair"),
             Err("`rainbow` chooses its own colours".into())
         );
+    }
+
+    #[test]
+    fn the_effects_of_the_memory_and_of_the_pc_take_turns() {
+        let resident = Resident::new();
+        assert!(run_with("live wave --accept-untested", "G.Skill", &resident).is_ok());
+        assert!(resident.plays());
+        // A change that is refused stops nothing.
+        assert!(run_with("off", "G.Skill", &resident).is_err());
+        assert!(resident.plays());
+        assert_eq!(
+            run_with("off --accept-untested", "G.Skill", &resident),
+            Ok("0x70: off\n".into())
+        );
+        assert!(!resident.plays());
     }
 }

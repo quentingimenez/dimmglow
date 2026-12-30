@@ -9,6 +9,7 @@ use windows::core::HRESULT;
 
 use crate::mutex::{Held, Mutex};
 use crate::pawnio::{Library, Module};
+use crate::timer::ShortSleeps;
 
 const AMD_MODULE: &[u8] = include_bytes!("../modules/SmbusPIIX4.bin");
 const INTEL_MODULE: &[u8] = include_bytes!("../modules/SmbusI801.bin");
@@ -26,6 +27,10 @@ const BYTE: u64 = 1;
 const BYTE_DATA: u64 = 2;
 const WORD_DATA: u64 = 3;
 const BLOCK_DATA: u64 = 5;
+
+/// The mode of `ioctl_set_sleep_mode` that sleeps for as long as the transfer should take, then
+/// counts the little that is left. Without it, the module only counts.
+const SLEEP_ONCE: u64 = 1;
 
 /// The most bytes that a block carries.
 const MAX_BLOCK: usize = 32;
@@ -85,6 +90,7 @@ pub struct WindowsBus {
     module: Module,
     chipset: Chipset,
     mutex: Mutex,
+    short_sleeps: Option<ShortSleeps>,
 }
 
 impl WindowsBus {
@@ -98,6 +104,7 @@ impl WindowsBus {
                         module,
                         chipset,
                         mutex,
+                        short_sleeps: None,
                     });
                 }
                 Err((unused, code)) => match start_error(code) {
@@ -108,6 +115,20 @@ impl WindowsBus {
         }
         Err(OpenError::NoController)
     }
+
+    /// Spares the processor, for a program that uses the bus all the time: the time on the bus
+    /// costs almost nothing, and each transfer takes up to a millisecond more. Changes nothing when
+    /// Windows or the driver refuses.
+    pub fn spare_processor(&mut self) {
+        self.short_sleeps =
+            ShortSleeps::start().filter(|_| sleep_during_transfers(&self.module).is_ok());
+    }
+}
+
+/// Lets the processor do something else during a transfer, instead of counting the time. Only
+/// worth it with [`ShortSleeps`].
+fn sleep_during_transfers(module: &impl Ioctl) -> Result<(), HRESULT> {
+    module.call(c"ioctl_set_sleep_mode", &[SLEEP_ONCE], &mut [])
 }
 
 /// Why the driver did not start a module.
@@ -291,7 +312,8 @@ mod tests {
             if name == "ioctl_piix4_port_sel" {
                 output[0] = self.port.replace(input[0]);
             } else {
-                output[0] = self.answer?;
+                let answer = self.answer?;
+                output.iter_mut().take(1).for_each(|first| *first = answer);
             }
             self.calls.borrow_mut().push((name, input.to_vec()));
             Ok(())
@@ -337,6 +359,14 @@ mod tests {
                 ],
             ]
         );
+    }
+
+    #[test]
+    fn the_module_sleeps_during_the_long_waits_only() {
+        let module = FakeModule::new(0, Ok(0));
+        assert_eq!(sleep_during_transfers(&module), Ok(()));
+        let calls = module.calls.borrow();
+        assert_eq!(*calls, [("ioctl_set_sleep_mode".to_owned(), vec![1])]);
     }
 
     #[test]

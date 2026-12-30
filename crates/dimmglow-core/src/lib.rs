@@ -6,6 +6,8 @@ pub mod bus;
 pub mod effect;
 pub mod ene;
 pub mod kit;
+pub mod live;
+pub mod paint;
 pub mod session;
 pub mod smbios;
 

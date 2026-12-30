@@ -647,6 +647,7 @@ name = "dimmglow-fuzz"
 version = "0.0.0"
 dependencies = [
  "dimmglow-core",
+ "dimmglow-live",
  "dimmglow-ui",
  "libfuzzer-sys",
 ]
@@ -660,11 +661,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimmglow-live"
+version = "0.1.0"
+dependencies = [
+ "dimmglow-core",
+ "dimmglow-linux",
+ "dimmglow-windows",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dimmglow-ui"
 version = "0.1.0"
 dependencies = [
  "dimmglow-core",
  "dimmglow-linux",
+ "dimmglow-live",
  "dimmglow-windows",
  "eframe",
  "serde",

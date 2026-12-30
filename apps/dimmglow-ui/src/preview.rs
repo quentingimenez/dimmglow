@@ -6,9 +6,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use dimmglow_core::effect::{Color, Effect, Mode, Speed};
-
-/// Red, green and blue, from 0 to 1.
-type Light = [f64; 3];
+use dimmglow_core::live::{Light, LiveMode, Shade};
 
 const DARK: Light = [0.0; 3];
 
@@ -97,6 +95,17 @@ pub fn led(effect: &Effect, spot: Spot, seconds: f64) -> Color {
             std::array::from_fn(|n| from[n] + (to[n] - from[n]) * now)
         }
     })
+}
+
+/// How an LED looks that the PC lights. A chosen colour is already one of the screen, unlike those
+/// of the wheel.
+pub fn live(mode: LiveMode, shade: Shade) -> Color {
+    let light = if mode.has_colors() {
+        shade.light
+    } else {
+        shade.light.map(seen)
+    };
+    color(dim(light, shade.level))
 }
 
 /// Whether the chip counts the steps of this effect.
@@ -295,6 +304,17 @@ mod tests {
         assert_eq!(hue(60.0), [1.0, 1.0, 0.0]);
         assert_eq!(hue(-120.0), hue(240.0));
         assert_eq!(color(hue(30.0)).green, 186);
+    }
+
+    #[test]
+    fn a_light_of_the_pc_is_drawn_like_one_of_the_chip() {
+        let shade = |light, level| Shade { light, level };
+        let orange = [1.0, 0.5, 0.0];
+        let drawn = |mode, level| live(mode, shade(orange, level));
+        let rgb = |red, green, blue| Color { red, green, blue };
+        assert_eq!(drawn(LiveMode::Rainbow, 1.0), rgb(255, 186, 0));
+        assert_eq!(drawn(LiveMode::Gradient, 1.0), rgb(255, 128, 0));
+        assert_eq!(drawn(LiveMode::Gradient, 0.5), rgb(186, 93, 0));
     }
 
     #[test]

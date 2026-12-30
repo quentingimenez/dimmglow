@@ -6,6 +6,11 @@
   each LED, brightness, and a choice of modules. In English and French, light and dark.
 - The preview follows the steps, speeds and directions measured on a filmed F5-6000J3038F16G kit. Once
   the memory plays the effect, the window reads its step every second and glides to it.
+- Effects that the PC animates, in the second tab of the window and with `dimmglow live`: continuous
+  rainbow, continuous wave and moving gradient over all the modules, sound, processor temperature.
+- The sound effect follows all the sound of the PC or a single program (Windows only).
+- `dimmglow-live`, a program without a window, plays them. It only runs while such an effect plays,
+  and can start again at each login (Windows only).
 - On Linux, the window runs without root rights: a helper that only takes lighting settings has them.
 
 ## 0.1.0

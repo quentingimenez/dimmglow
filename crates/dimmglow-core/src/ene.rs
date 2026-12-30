@@ -41,6 +41,10 @@ const APPLY_AND_STORE: u8 = 0xAA;
 struct Layout {
     /// The first register of the effect colours: red, blue, then green for each LED.
     colors: u16,
+    /// The same for the colours that software gives.
+    direct: u16,
+    /// How many LEDs in a row one transfer may paint: what was tried on real memory.
+    block: usize,
     max_leds: u8,
 }
 
@@ -49,10 +53,14 @@ fn layout(name: &str) -> Option<Layout> {
     match name {
         "DIMM_LED-0102" | "DIMM_LED-0103" => Some(Layout {
             colors: 0x8010,
+            direct: 0x8000,
+            block: 1,
             max_leds: 5,
         }),
         "AUDA0-E6K5-0101" => Some(Layout {
             colors: 0x8160,
+            direct: 0x8100,
+            block: 8,
             max_leds: 10,
         }),
         _ => None,
@@ -96,6 +104,17 @@ impl Controller {
         let speed = Speed::from_number(self.speed).filter(|_| mode.has_speed());
         let reverse = mode.has_direction() && self.direction != 0;
         Effect::new(mode, colors, speed, reverse).ok()
+    }
+
+    /// The register of each LED for the colours that software gives, or nothing when unknown.
+    pub(crate) fn direct_registers(&self) -> Option<Vec<u16>> {
+        let registers = |layout: Layout| (layout.direct..).step_by(3).take(self.leds.into());
+        Some(registers(self.layout()?).collect())
+    }
+
+    /// How many LEDs in a row one transfer may paint, or nothing when unknown.
+    pub(crate) fn direct_block(&self) -> Option<usize> {
+        Some(self.layout()?.block)
     }
 
     fn layout(&self) -> Option<Layout> {
@@ -175,9 +194,7 @@ impl Settings {
         let colors = effect
             .colors_for(controller.leds)
             .ok_or(ApplyError::ColorCount(controller.leds))?;
-        let bytes = colors
-            .iter()
-            .map(|color| [color.red, color.blue, color.green]);
+        let bytes = colors.iter().copied().map(color_bytes);
         Ok(Self {
             colors: (layout.colors..).step_by(3).zip(bytes).collect(),
             modes: [
@@ -216,8 +233,7 @@ pub fn apply(
     let address = controller.address;
     let mut bus = bus.lock()?;
     for &(register, bytes) in &settings.colors {
-        select(&mut bus, address, register)?;
-        bus.write_block_data(address, WRITE_REGISTERS, &bytes)?;
+        write_bytes(&mut bus, address, register, &bytes)?;
     }
     for (register, value) in settings.modes {
         write_register(&mut bus, address, register, value)?;
@@ -243,6 +259,46 @@ pub fn confirm(
         write_register(&mut bus, address, APPLY, APPLY_AND_STORE)?;
     }
     Ok(())
+}
+
+/// Gives colours to LEDs, in software mode: each block starts at a register and goes in one
+/// transfer. With `take`, the controller enters that mode once it has them: do so the first time.
+/// Nothing is stored.
+pub(crate) fn paint(
+    bus: &mut impl Bus,
+    address: Address,
+    blocks: &[(u16, &[Color])],
+    take: bool,
+) -> Result<(), BusError> {
+    let mut bus = bus.lock()?;
+    for &(register, colors) in blocks {
+        let bytes: Vec<u8> = colors.iter().copied().flat_map(color_bytes).collect();
+        write_bytes(&mut bus, address, register, &bytes)?;
+    }
+    if take {
+        write_register(&mut bus, address, DIRECT, 1)?;
+        write_register(&mut bus, address, APPLY, APPLY_NOW)?;
+    }
+    Ok(())
+}
+
+/// Whether a controller is still in software mode, with this colour in this register.
+pub(crate) fn is_painted(
+    bus: &mut impl Bus,
+    address: Address,
+    register: u16,
+    color: Color,
+) -> Result<bool, BusError> {
+    let mut bus = bus.lock()?;
+    Ok(read_register(&mut bus, address, DIRECT)? == 1
+        && read_color(&mut bus, address, register)? == color)
+}
+
+/// Ends the software mode: the chip plays its own effect again.
+pub(crate) fn give_back(bus: &mut impl Bus, address: Address) -> Result<(), BusError> {
+    let mut bus = bus.lock()?;
+    write_register(&mut bus, address, DIRECT, 0)?;
+    write_register(&mut bus, address, APPLY, APPLY_NOW)
 }
 
 /// The step where the effect of a controller is.
@@ -325,11 +381,8 @@ fn probe(bus: &mut impl SmBus, address: Address) -> Result<Probe, BusError> {
     };
     if let Some(layout) = controller.layout() {
         for register in (layout.colors..).step_by(3).take(controller.leds.into()) {
-            controller.colors.push(Color {
-                red: read_register(bus, address, register)?,
-                blue: read_register(bus, address, register + 1)?,
-                green: read_register(bus, address, register + 2)?,
-            });
+            let color = read_color(bus, address, register)?;
+            controller.colors.push(color);
         }
     }
     Ok(Probe::Ene(controller))
@@ -356,6 +409,29 @@ fn write_register(
 ) -> Result<(), BusError> {
     select(bus, address, register)?;
     bus.write_byte_data(address, WRITE_REGISTER, value)
+}
+
+/// The registers of a colour, in the order of the chip.
+fn color_bytes(color: Color) -> [u8; 3] {
+    [color.red, color.blue, color.green]
+}
+
+fn read_color(bus: &mut impl SmBus, address: Address, register: u16) -> Result<Color, BusError> {
+    Ok(Color {
+        red: read_register(bus, address, register)?,
+        blue: read_register(bus, address, register + 1)?,
+        green: read_register(bus, address, register + 2)?,
+    })
+}
+
+fn write_bytes(
+    bus: &mut impl SmBus,
+    address: Address,
+    register: u16,
+    bytes: &[u8],
+) -> Result<(), BusError> {
+    select(bus, address, register)?;
+    bus.write_block_data(address, WRITE_REGISTERS, bytes)
 }
 
 fn select(bus: &mut impl SmBus, address: Address, register: u16) -> Result<(), BusError> {

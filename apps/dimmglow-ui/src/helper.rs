@@ -134,6 +134,7 @@ mod tests {
             Report::Found {
                 controllers: vec![controller],
                 untested: Some("line\nbreak".into()),
+                live: crate::live::tests::playing(dimmglow_core::live::LiveMode::Audio),
             },
             Report::Blocked(Blocked::NoGskill),
             Report::Changed(vec![(Address::new(0x70).unwrap(), 1234)]),

@@ -1,16 +1,15 @@
 //! The PawnIO driver, through the library that its installer puts next to it.
 
 use std::ffi::{CStr, c_void};
-use std::path::PathBuf;
 use std::ptr;
 
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::core::{HRESULT, HSTRING, PCSTR, s};
+
+use crate::folder::programs;
 
 type RawHandle = *mut c_void;
 type Open = unsafe extern "system" fn(*mut RawHandle) -> HRESULT;
@@ -44,7 +43,8 @@ pub struct Module {
 impl Library {
     /// Loads the library, or returns `None` when PawnIO is not installed.
     pub fn load() -> Option<Self> {
-        let path = HSTRING::from(library_path()?.as_path());
+        let path = programs()?.join("PawnIO").join("PawnIOLib.dll");
+        let path = HSTRING::from(path.as_path());
         // The full path and these flags keep the search away from folders that others can write to.
         let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
         // SAFETY: the path is a valid string, and the library of PawnIO has no unsafe start-up.
@@ -106,21 +106,6 @@ type Function = unsafe extern "system" fn() -> isize;
 unsafe fn function(module: HMODULE, name: PCSTR) -> Option<Function> {
     // SAFETY: the caller vouches for the module, and the name ends with a zero.
     unsafe { GetProcAddress(module, name) }
-}
-
-fn library_path() -> Option<PathBuf> {
-    // SAFETY: the folder identifier is a constant of Windows.
-    let folder =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) }.ok()?;
-    // SAFETY: Windows returned a valid string.
-    let path = unsafe { folder.to_string() };
-    // SAFETY: the string belongs to this function, which has its own copy now.
-    unsafe { CoTaskMemFree(Some(folder.0.cast())) };
-    Some(
-        PathBuf::from(path.ok()?)
-            .join("PawnIO")
-            .join("PawnIOLib.dll"),
-    )
 }
 
 impl Module {

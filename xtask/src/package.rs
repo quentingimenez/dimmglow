@@ -23,9 +23,9 @@ const TARGET: &str = if cfg!(windows) {
 /// What the archive contains. The window needs libraries of the Linux desktop, which a static
 /// program cannot use: it takes a package of its own there.
 const PROGRAMS: &[&str] = if cfg!(windows) {
-    &["dimmglow", "dimmglow-ui"]
+    &["dimmglow", "dimmglow-ui", "dimmglow-live"]
 } else {
-    &["dimmglow"]
+    &["dimmglow", "dimmglow-live"]
 };
 
 const DOCUMENTS: [&str; 3] = ["README.md", "CHANGELOG.md", "LICENSE"];
