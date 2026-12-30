@@ -90,6 +90,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ubuntu-24.04
+      # The runner has no desktop, which brings this library.
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y libxkbcommon-x11-0
       - run: |
           file=$(echo "$PWD"/dimmglow-*.AppImage)
           chmod +x "$file"
