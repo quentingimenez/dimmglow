@@ -22,8 +22,15 @@ next to the files, lets you check the download.
 Windows may warn about an unknown publisher, and shows no icon when it asks for administrator rights,
 because the programs are not signed. The installer can also add the `dimmglow` command to the
 terminal, which has to be opened as administrator. Uninstalling removes everything, the effect that
-starts at login included. The zip has the same programs without an installer: keep all three in the
-same folder.
+starts at login included.
+
+Once installed, DimmGlow opens without a question about administrator rights. The window has no such
+rights: Windows starts a helper for it, through a scheduled task named `DimmGlow window`, which only
+takes lighting settings. Any program of your account could ask it for such settings too: untick the
+box in the installer to be asked each time instead. Windows also asks the other users of the PC.
+
+The zip has the same programs without an installer: keep all three in the same folder. Windows then
+asks each time the window opens.
 
 Some anti-cheat programs are reported to refuse PawnIO: a stored effect stays without it, so PawnIO
 can be removed once the lighting is set. The effects that the PC animates need it all the time.

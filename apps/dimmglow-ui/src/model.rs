@@ -584,7 +584,7 @@ impl Model {
                 self.touch();
                 self.screen = Screen::Blocked(blocked);
             }
-            Report::Heard(_) => {}
+            Report::Heard(_) | Report::Felt(_) => {}
             Report::Live(state) => {
                 self.moving = false;
                 self.know(&state, since);

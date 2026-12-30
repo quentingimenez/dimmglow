@@ -16,7 +16,7 @@ VersionInfoVersion={#Version}
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0
-; The programs run with administrator rights, so only an administrator may change this folder.
+; Some programs run with administrator rights, so only an administrator may change this folder.
 PrivilegesRequired=admin
 DefaultDirName={commonpf64}\DimmGlow
 DisableDirPage=yes
@@ -39,8 +39,11 @@ Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 [CustomMessages]
 en.Path=Add the "dimmglow" command to the terminal
 fr.Path=Ajouter la commande « dimmglow » au terminal
+en.Helper=Open DimmGlow without the question of Windows about administrator rights
+fr.Helper=Ouvrir DimmGlow sans que Windows demande les droits administrateur
 
 [Tasks]
+Name: "helper"; Description: "{cm:Helper}"
 Name: "path"; Description: "{cm:Path}"; Flags: unchecked
 Name: "desktop"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
@@ -54,11 +57,15 @@ Name: "{commonprograms}\DimmGlow"; Filename: "{app}\dimmglow-ui.exe"
 Name: "{commondesktop}\DimmGlow"; Filename: "{app}\dimmglow-ui.exe"; Tasks: desktop
 
 [Run]
+; The task that starts the helper of the window, for the user who installs. The program has its name.
+Filename: "{app}\dimmglow-ui.exe"; Parameters: "--allow-helper"; Flags: runhidden; Tasks: helper
+Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""DimmGlow window"" /f"; Flags: runhidden; Tasks: not helper
 ; An update stops the effect that starts at login. Its task starts the new version.
 Filename: "{sys}\schtasks.exe"; Parameters: "/run /tn DimmGlow"; Flags: runhidden; Check: FileExists(ExpandConstant('{#Live}\dimmglow-live.exe'))
-Filename: "{app}\dimmglow-ui.exe"; Description: "{cm:LaunchProgram,DimmGlow}"; Flags: postinstall nowait skipifsilent runascurrentuser
+Filename: "{app}\dimmglow-ui.exe"; Description: "{cm:LaunchProgram,DimmGlow}"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/delete /tn ""DimmGlow window"" /f"; Flags: runhidden; RunOnceId: "helper"
 ; Also takes away the scheduled task.
 Filename: "{app}\dimmglow.exe"; Parameters: "live stop"; Flags: runhidden; RunOnceId: "live"
 
