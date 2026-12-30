@@ -34,7 +34,7 @@ egui_kittest = { version = "0.38.1", features = ["eframe"] }
 proptest = "1"
 
 [target.'cfg(windows)'.build-dependencies]
-# The icon and the name of the program, for the installer and for the question of Windows.
+# The icon and the name of the program.
 winresource = { version = "0.1.34", default-features = false }
 
 [lints]

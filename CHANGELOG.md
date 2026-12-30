@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- On Windows, an icon next to the clock while an effect that the PC animates plays. It opens the
+  window and stops the effect.
+
 ## 1.0.0
 
 - A window, `dimmglow-ui`, for the effects that the memory plays by itself: live preview, colours for

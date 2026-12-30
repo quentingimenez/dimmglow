@@ -16,6 +16,7 @@ mod smbus;
 mod sound;
 mod thermometer;
 mod timer;
+mod tray;
 
 pub use autostart::set_autostart;
 pub use events::{Event, Events};
@@ -26,6 +27,7 @@ pub use launch::launch;
 pub use smbus::{LockedBus, OpenError, WindowsBus};
 pub use sound::Ear;
 pub use thermometer::Thermometer;
+pub use tray::{Tray, open_window};
 
 #[cfg(test)]
 mod handles {
