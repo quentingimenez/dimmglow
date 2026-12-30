@@ -39,7 +39,8 @@ can be removed once the lighting is set. The effects that the PC animates need i
 
 The packages have the window and the commands, and load the `i2c-dev` module of the kernel. With the
 AppImage or the archive, load it with `sudo modprobe i2c-dev`. The driver of the bus, `i2c-piix4` for
-AMD or `i2c-i801` for Intel, usually loads by itself.
+AMD or `i2c-i801` for Intel, usually loads by itself. The AppImage uses the libraries of the desktop:
+if it does not start, install `libxkbcommon-x11` and `polkit`.
 
 Put `sudo` before the commands. Start the window without it: only its helper gets root rights, through
 `pkexec`, which asks for a password.
