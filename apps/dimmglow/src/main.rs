@@ -62,11 +62,15 @@ impl Task {
         open: impl FnOnce() -> Result<B, E>,
         control: &Control<impl Host>,
     ) -> Result<String, Box<dyn Error>> {
-        kit::require_gskill(modules)?;
         match self {
+            // It asks for the memory itself, except to stop: the memory may be gone by then.
             Self::Live(command) => command.run(modules, control),
-            Self::Status => Ok(status::run(modules, &mut open()?)?),
+            Self::Status => {
+                kit::require_gskill(modules)?;
+                Ok(status::run(modules, &mut open()?)?)
+            }
             Self::Change(effect, target) => {
+                kit::require_gskill(modules)?;
                 require_tested(modules, target.accept_untested)?;
                 // Both would write to the memory.
                 control.stop()?;
@@ -157,6 +161,16 @@ mod tests {
         let resident = Resident::new();
         let control = resident.control();
         assert!(Task::Status.run(&modules, open, &control).is_err());
+    }
+
+    #[test]
+    fn an_effect_of_the_pc_stops_even_when_the_memory_was_replaced() {
+        let resident = Resident::new();
+        assert!(run_with("live wave --accept-untested", "G.Skill", &resident).is_ok());
+        assert!(run_with("live stop", "Corsair", &resident).is_ok());
+        assert!(!resident.plays());
+        assert!(run_with("live wave --accept-untested", "Corsair", &resident).is_err());
+        assert!(!resident.plays());
     }
 
     #[test]
