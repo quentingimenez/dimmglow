@@ -1,0 +1,12 @@
+Package: dimmglow
+Version: @VERSION@
+Architecture: amd64
+Maintainer: DimmGlow contributors <noreply@github.com>
+Installed-Size: @SIZE@
+Section: utils
+Priority: optional
+Homepage: https://github.com/quentingimenez/dimmglow
+Depends: libc6 (>= 2.35), libgcc-s1, libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, pkexec | policykit-1, xdg-utils
+Description: Lighting of G.SKILL memory
+ Chooses the effects and the colours of G.SKILL memory with ENE controllers, in a window or with
+ commands. DimmGlow is not affiliated with G.SKILL.

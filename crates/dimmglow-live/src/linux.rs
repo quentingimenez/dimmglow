@@ -1,18 +1,18 @@
 //! What the resident and its control need from Linux.
 
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use std::{io, thread};
+use std::{fs, io, thread};
 
 use dimmglow_core::live::Heard;
 use dimmglow_core::smbios::MemoryModule;
-use dimmglow_linux::{LinuxBus, Thermometer, memory_modules};
+use dimmglow_linux::{LinuxBus, Thermometer, appimage, memory_modules};
 
 use crate::control::{Host, now};
-use crate::program;
 use crate::resident::{Event, Machine};
+use crate::{PROGRAM, program};
 
 pub const HAS_SOUND: bool = false;
 pub const HAS_AUTOSTART: bool = false;
@@ -22,24 +22,58 @@ pub fn folder() -> PathBuf {
     "/var/lib/dimmglow".into()
 }
 
-/// The program runs from where it is.
+/// The program runs from where it is, except out of an AppImage: what is inside goes away with the
+/// window.
 pub struct ThisSystem;
+
+fn copy() -> PathBuf {
+    folder().join(PROGRAM)
+}
+
+fn resident() -> io::Result<PathBuf> {
+    appimage().map_or_else(program, |_| Ok(copy()))
+}
+
+/// Replaces the copy at once: Linux refuses to write into a program that runs.
+fn install(program: &Path, copy: &Path) -> io::Result<()> {
+    if let Some(folder) = copy.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let new = copy.with_extension("new");
+    fs::copy(program, &new)?;
+    fs::rename(new, copy)
+}
+
+fn same(program: &Path, copy: &Path) -> bool {
+    program == copy || fs::read(program).is_ok_and(|new| fs::read(copy).is_ok_and(|old| old == new))
+}
+
+fn uninstall(copy: &Path) -> io::Result<()> {
+    match fs::remove_file(copy) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
 
 impl Host for ThisSystem {
     fn install(&self) -> io::Result<()> {
-        program()?.metadata().map(drop)
+        let program = program()?;
+        if appimage().is_some() {
+            return install(&program, &copy());
+        }
+        program.metadata().map(drop)
     }
 
     fn is_installed(&self) -> bool {
-        true
+        program().is_ok_and(|program| resident().is_ok_and(|resident| same(&program, &resident)))
     }
 
     fn uninstall(&self) -> io::Result<()> {
-        Ok(())
+        uninstall(&copy())
     }
 
     fn launch(&self) -> io::Result<()> {
-        let mut resident = Command::new(program()?)
+        let mut resident = Command::new(resident()?)
             .current_dir("/")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -131,6 +165,38 @@ fn slept(day: f64, clock: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder::scratch::Scratch;
+
+    #[test]
+    fn the_copy_outside_an_appimage_follows_its_version() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new();
+        let folder = scratch.0.path();
+        fs::create_dir(folder).unwrap();
+        let (program, copy) = (folder.join("inside"), folder.join("lib/dimmglow-live"));
+        assert!(uninstall(&copy).is_ok(), "there is none");
+        fs::copy("/bin/sleep", &program).unwrap();
+        assert!(!same(&program, &copy));
+        install(&program, &copy).unwrap();
+        assert!(same(&program, &copy));
+        // One that still runs does not get in the way.
+        let mut old = Command::new(&copy).arg("30").spawn().unwrap();
+        fs::write(&program, "the next version").unwrap();
+        assert!(!same(&program, &copy));
+        let installed = install(&program, &copy);
+        old.kill().unwrap();
+        old.wait().unwrap();
+        installed.unwrap();
+        assert!(same(&program, &copy));
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::read_dir(folder.join("lib")).unwrap().count(), 1);
+        uninstall(&copy).unwrap();
+        assert!(!copy.exists() && !same(&program, &copy));
+        assert!(same(&program, &program));
+        fs::create_dir(&copy).unwrap();
+        assert!(uninstall(&copy).is_err(), "something else stays there");
+    }
 
     #[test]
     fn a_time_that_jumps_is_a_sleep() {

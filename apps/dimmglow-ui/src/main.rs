@@ -76,16 +76,26 @@ mod linux {
     use std::io;
     use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 
+    use dimmglow_linux::appimage;
     use dimmglow_ui::helper::Client;
 
     /// Runs this program again as root, once the user has given a password.
     pub fn start_helper() -> io::Result<Client<ChildStdout, ChildStdin>> {
+        // Root cannot read what is inside an AppImage of the user, only open it again.
+        let program = appimage().map_or_else(std::env::current_exe, Ok)?;
         let mut helper = Command::new("pkexec")
-            .arg(std::env::current_exe()?)
+            .arg(program)
             .arg("--helper")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => io::Error::other(
+                    "the window gets root rights through pkexec, which is not installed: \
+                     it comes with polkit",
+                ),
+                _ => error,
+            })?;
         match (helper.stdout.take(), helper.stdin.take()) {
             (Some(reports), Some(jobs)) => Ok(Client::new(reports, jobs)),
             _ => Err(io::ErrorKind::BrokenPipe.into()),

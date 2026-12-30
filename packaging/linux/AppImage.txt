@@ -1,0 +1,5 @@
+An AppImage starts with a small program that opens the rest of the file: the `runtime` of
+https://github.com/AppImage/type2-runtime, version 20251108, under the MIT licence. It contains musl
+(MIT), squashfuse (BSD-2-Clause), zlib (Zlib), zstd (BSD-3-Clause) and libfuse (LGPL-2.1). That page
+has the source and tells how to build it. `cargo xtask package` puts DimmGlow and it together, so
+another build of it can take its place.

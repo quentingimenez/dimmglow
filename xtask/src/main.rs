@@ -1,5 +1,7 @@
-//! `cargo xtask verify` runs exactly what the CI runs, `cargo xtask package` makes the archives.
+//! `cargo xtask verify` runs exactly what the CI runs, `cargo xtask package` makes
+//! the archives, the installer and the packages.
 
+mod linux;
 mod package;
 
 use std::process::{Command, ExitCode};
