@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 - A window, `dimmglow-ui`, for the effects that the memory plays by itself: live preview, colours for
   each LED, brightness, and a choice of modules. In English and French, light and dark.
@@ -12,6 +12,12 @@
 - `dimmglow-live`, a program without a window, plays them. It only runs while such an effect plays,
   and can start again at each login (Windows only).
 - On Linux, the window runs without root rights: a helper that only takes lighting settings has them.
+- An installer for Windows, which also updates and removes DimmGlow, next to the zip.
+- Packages with the window for Debian, Ubuntu, Fedora and openSUSE, and an AppImage for others.
+- `dimmglow live stop` also works once the G.SKILL memory is gone.
+
+Tried on real memory: F5-6000J3038F16G on Windows 11 with an AMD X670E motherboard. Windows 10,
+Linux, Intel and DDR4 have not been tried on real memory yet.
 
 ## 0.1.0
 
