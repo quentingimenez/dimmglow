@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - On Windows, an icon next to the clock while an effect that the PC animates plays. It opens the
   window and stops the effect.
+
+The icon was tried on Windows 11 in Windows Sandbox, without G.SKILL memory.
 
 ## 1.0.0
 
