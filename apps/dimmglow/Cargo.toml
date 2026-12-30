@@ -1,6 +1,6 @@
 [package]
 name = "dimmglow"
-description = "Lighting of G.SKILL memory, without a resident program"
+description = "Lighting of G.SKILL memory"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 dimmglow-core = { path = "../../crates/dimmglow-core" }
+dimmglow-live = { path = "../../crates/dimmglow-live" }
 
 [target.'cfg(windows)'.dependencies]
 dimmglow-windows = { path = "../../crates/dimmglow-windows" }
@@ -20,6 +21,7 @@ dimmglow-linux = { path = "../../crates/dimmglow-linux" }
 
 [dev-dependencies]
 dimmglow-core = { path = "../../crates/dimmglow-core", features = ["fake"] }
+dimmglow-live = { path = "../../crates/dimmglow-live", features = ["fake"] }
 
 [lints]
 workspace = true

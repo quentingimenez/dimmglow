@@ -1,6 +1,7 @@
 //! The words of the window.
 
 use dimmglow_core::effect::{Color, Mode};
+use dimmglow_core::live::LiveMode;
 
 use crate::machine::Blocked;
 use crate::model::Notice;
@@ -86,7 +87,33 @@ pub struct Texts {
     pub no_lighting_help: &'static str,
     pub no_access: &'static str,
     pub look_again: &'static str,
+    pub tab_chip: &'static str,
+    pub tab_pc: &'static str,
+    pub explain_pc: &'static str,
+    pub all_live: &'static str,
+    pub together: &'static str,
+    pub from: &'static str,
+    pub to: &'static str,
+    pub cold: &'static str,
+    pub hot: &'static str,
+    /// Before a temperature.
+    pub processor: &'static str,
+    pub sensitivity: &'static str,
+    pub low: &'static str,
+    pub high: &'static str,
+    pub source: &'static str,
+    pub all_sound: &'static str,
+    pub silent: &'static str,
+    pub closed: &'static str,
+    /// After the name of a program.
+    pub waiting: &'static str,
+    pub audio_note: &'static str,
+    pub at_login: &'static str,
+    pub start: &'static str,
+    pub stop: &'static str,
+    pub running: &'static str,
     kind: fn(Mode) -> &'static str,
+    live: fn(LiveMode) -> &'static str,
 }
 
 /// The colours that are one click away.
@@ -110,6 +137,10 @@ impl Texts {
         (self.kind)(kind)
     }
 
+    pub fn live(&self, kind: LiveMode) -> &'static str {
+        (self.live)(kind)
+    }
+
     pub fn notice(&self, notice: Notice) -> &'static str {
         match notice {
             Notice::Preview => self.preview,
@@ -117,6 +148,7 @@ impl Texts {
             Notice::Sending => self.sending,
             Notice::Tried => self.tried,
             Notice::Saved => self.saved,
+            Notice::Running => self.running,
         }
     }
 
@@ -203,6 +235,29 @@ static ENGLISH: Texts = Texts {
                        lights up, tell us on GitHub.",
     no_access: "DimmGlow has no access to the memory",
     look_again: "Check again",
+    tab_chip: "On its own",
+    tab_pc: "Animated by the PC",
+    explain_pc: "DimmGlow stays open without a window and keeps sending colours.",
+    all_live: "The effect moves from one module to the next.",
+    together: "All the modules react together.",
+    from: "From",
+    to: "To",
+    cold: "Cold, 40 °C",
+    hot: "Hot, 85 °C",
+    processor: "Processor:",
+    sensitivity: "Sensitivity",
+    low: "Low",
+    high: "High",
+    source: "Sound to follow",
+    all_sound: "All the sound of the PC",
+    silent: "silent",
+    closed: "closed",
+    waiting: "is closed. The LEDs will light up when it returns.",
+    audio_note: "The sound is neither recorded nor sent.",
+    at_login: "Start again when I sign in",
+    start: "Start",
+    stop: "Stop",
+    running: "Running. You can close this window.",
     kind: |kind| match kind {
         Mode::Off => "Off",
         Mode::Static => "Static",
@@ -216,6 +271,13 @@ static ENGLISH: Texts = Texts {
         Mode::RainbowPulseChase => "Pulsing rainbow",
         Mode::RandomFlicker => "Flicker",
         Mode::DoubleFade => "Double fade",
+    },
+    live: |kind| match kind {
+        LiveMode::Rainbow => "Continuous rainbow",
+        LiveMode::Wave => "Continuous wave",
+        LiveMode::Gradient => "Moving gradient",
+        LiveMode::Audio => "Sound",
+        LiveMode::Temperature => "Temperature",
     },
 };
 
@@ -281,6 +343,29 @@ static FRENCH: Texts = Texts {
                        s'allument, dis-le-nous sur GitHub.",
     no_access: "DimmGlow n'a pas accès aux barrettes",
     look_again: "Vérifier à nouveau",
+    tab_chip: "Autonome",
+    tab_pc: "Animé par le PC",
+    explain_pc: "DimmGlow reste ouvert sans fenêtre et envoie les couleurs en continu.",
+    all_live: "L'effet passe d'une barrette à l'autre.",
+    together: "Toutes les barrettes réagissent ensemble.",
+    from: "De",
+    to: "À",
+    cold: "Froid, 40 °C",
+    hot: "Chaud, 85 °C",
+    processor: "Processeur :",
+    sensitivity: "Sensibilité",
+    low: "Faible",
+    high: "Forte",
+    source: "Son à suivre",
+    all_sound: "Tout le son du PC",
+    silent: "muette",
+    closed: "fermée",
+    waiting: "est fermée. Les LED s'allumeront à son retour.",
+    audio_note: "Le son n'est ni enregistré, ni envoyé.",
+    at_login: "Relancer à l'ouverture de session",
+    start: "Démarrer",
+    stop: "Arrêter",
+    running: "En marche. Tu peux fermer cette fenêtre.",
     kind: |kind| match kind {
         Mode::Off => "Éteint",
         Mode::Static => "Fixe",
@@ -294,6 +379,13 @@ static FRENCH: Texts = Texts {
         Mode::RainbowPulseChase => "Arc-en-ciel pulsé",
         Mode::RandomFlicker => "Scintillement",
         Mode::DoubleFade => "Double fondu",
+    },
+    live: |kind| match kind {
+        LiveMode::Rainbow => "Arc-en-ciel continu",
+        LiveMode::Wave => "Vague continue",
+        LiveMode::Gradient => "Dégradé animé",
+        LiveMode::Audio => "Son",
+        LiveMode::Temperature => "Température",
     },
 };
 
@@ -341,6 +433,9 @@ mod tests {
             let texts = language.texts();
             let names: HashSet<&str> = KINDS.map(|kind| texts.kind(kind)).into();
             assert_eq!(names.len(), KINDS.len());
+            let live: HashSet<&str> = LiveMode::ALL.map(|kind| texts.live(kind)).into();
+            assert_eq!(live.len(), 5);
+            assert!(live.is_disjoint(&names), "both lists name another effect");
         }
     }
 
@@ -362,9 +457,10 @@ mod tests {
             Notice::Sending,
             Notice::Tried,
             Notice::Saved,
+            Notice::Running,
         ];
         let words: HashSet<&str> = notices.map(|notice| ENGLISH.notice(notice)).into();
-        assert_eq!(words.len(), 5);
+        assert_eq!(words.len(), 6);
         let other = Blocked::Other("no luck".into());
         assert_eq!(ENGLISH.blocked(&other), (ENGLISH.no_access, "no luck"));
         let blocked = [

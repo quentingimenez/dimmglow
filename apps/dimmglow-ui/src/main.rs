@@ -6,8 +6,19 @@
 use std::process::Command;
 
 use dimmglow_core::session::SETTLE;
+use dimmglow_live::Sensors;
+use dimmglow_ui::live::Sensed;
 use dimmglow_ui::machine::{Job, Machine};
 use dimmglow_ui::text::Language;
+
+/// What the PC feels, for the effects that react to it.
+fn sense() -> impl FnMut() -> Sensed {
+    let mut sensors = Sensors::default();
+    move || Sensed {
+        sound: sensors.sound(),
+        temperature: sensors.temperature(),
+    }
+}
 
 #[cfg(windows)]
 fn main() -> eframe::Result {
@@ -20,11 +31,12 @@ fn main() -> eframe::Result {
     };
     let work = || {
         let mut machine = Machine::default();
-        move |job: &Job| machine.answer(job, &memory_modules(), WindowsBus::open, SETTLE)
+        let live = dimmglow_live::control();
+        move |job: &Job| machine.answer(job, &memory_modules(), WindowsBus::open, SETTLE, &live)
     };
     // The font of Windows for signs and gauges.
     let font = std::fs::read(folder().join(r"Fonts\bahnschrift.ttf")).ok();
-    dimmglow_ui::run(language, font, work, |address| {
+    dimmglow_ui::run(language, font, work, sense, |address| {
         // The desktop opens the page, so that the browser does not get administrator rights.
         let _ = Command::new(folder().join("explorer.exe"))
             .arg(address)
@@ -39,8 +51,9 @@ fn main() -> eframe::Result {
     use dimmglow_ui::machine::{Blocked, Report};
 
     let mut machine = Machine::default();
+    let live = dimmglow_live::control();
     let direct = move |job: &Job| match memory_modules() {
-        Ok(modules) => machine.answer(job, &modules, LinuxBus::open, SETTLE),
+        Ok(modules) => machine.answer(job, &modules, LinuxBus::open, SETTLE, &live),
         Err(error) => Report::Blocked(Blocked::from(error)),
     };
     if std::env::args().nth(1).as_deref() == Some("--helper") {
@@ -53,7 +66,7 @@ fn main() -> eframe::Result {
         let mut client = None;
         move |job: &Job| helper::ask(&mut client, linux::start_helper, job)
     };
-    dimmglow_ui::run(language, None, work, |address| {
+    dimmglow_ui::run(language, None, work, sense, |address| {
         let _ = Command::new("xdg-open").arg(address).spawn();
     })
 }

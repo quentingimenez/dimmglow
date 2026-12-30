@@ -25,7 +25,8 @@ A write to the wrong chip of the SMBus can leave a memory module unusable. These
 - no transfer outside the addresses 0x70 to 0x77: `Address` cannot hold another one;
 - no write to a chip before it has shown the signature of an ENE controller;
 - no setting for a controller whose name and registers are not known;
-- no store in the memory of the chip except when the user asks for an effect: it wears out;
+- no store in the memory of the chip except when the user asks for an effect: it wears out. The
+  effects that the PC animates never do it;
 - no `I2C_SLAVE_FORCE` on Linux.
 
 ## Adding a kit to the tested list

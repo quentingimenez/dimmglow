@@ -9,17 +9,25 @@ use dimmglow_core::ene::{ApplyError, Controller, Storage, step};
 use dimmglow_core::kit::{KitError, require_gskill, require_tested};
 use dimmglow_core::session::{ChangeError, Changed, change, controllers};
 use dimmglow_core::smbios::MemoryModule;
+use dimmglow_live::control::{Control, Host, State, Wish};
+use dimmglow_live::folder::End;
 use serde::{Deserialize, Serialize};
 
 use crate::preview::follow;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Job {
     /// Find the lighting controllers, without changing any setting.
     Look,
     Change(Change),
     /// Read where these modules are in their effect, without changing any setting.
     Listen(Vec<Address>),
+    /// Play an effect that the PC animates.
+    Play(Wish),
+    /// Stop it, then look at what the chips play again.
+    Stop,
+    /// Tell whether it still plays, without a word to the memory.
+    Watch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,18 +38,21 @@ pub struct Change {
     pub accept_untested: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Report {
     Found {
         controllers: Vec<Controller>,
         /// Memory that nobody has tested yet, by maker and part number.
         untested: Option<String>,
+        live: State,
     },
     Blocked(Blocked),
     /// The modules that changed, and for how many milliseconds they have played their effect.
     Changed(Vec<(Address, u32)>),
     /// The step of each module that answered.
     Heard(Vec<(Address, u8)>),
+    /// What the PC animates.
+    Live(State),
     Failed(Failure),
 }
 
@@ -88,6 +99,15 @@ pub enum Failure {
     Other(String),
 }
 
+impl From<End> for Failure {
+    fn from(end: End) -> Self {
+        match end {
+            End::Rival => Self::Rival,
+            End::Failed(reason) => Self::Other(reason),
+        }
+    }
+}
+
 /// Does what the window asks, and keeps the bus open from one job to the next. The bus is only
 /// locked for the time of a transfer, so other programs keep their turn.
 pub struct Machine<B> {
@@ -113,7 +133,11 @@ impl<B: Bus> Machine<B> {
         modules: &[MemoryModule],
         open: impl FnOnce() -> Result<B, E>,
         settle: Duration,
+        live: &Control<impl Host>,
     ) -> Report {
+        if *job == Job::Watch {
+            return Report::Live(live.state());
+        }
         if require_gskill(modules).is_err() {
             return Report::Blocked(Blocked::NoGskill);
         }
@@ -121,10 +145,25 @@ impl<B: Bus> Machine<B> {
             Err(KitError::Untested(memory)) => Some(memory),
             Err(KitError::NoGskill) | Ok(()) => None,
         };
-        if let (Job::Change(change), Some(memory)) = (job, &untested)
-            && !change.accept_untested
-        {
+        let accepted = match job {
+            Job::Change(change) => change.accept_untested,
+            Job::Play(wish) => wish.accept_untested,
+            Job::Look | Job::Listen(_) | Job::Stop | Job::Watch => true,
+        };
+        if let Some(memory) = untested.as_ref().filter(|_| !accepted) {
             let error = KitError::Untested(memory.clone());
+            return Report::Failed(Failure::Other(error.to_string()));
+        }
+        if let Job::Play(wish) = job {
+            return match live.start(wish.clone()) {
+                Ok(()) => Report::Live(live.state()),
+                Err(end) => Report::Failed(end.into()),
+            };
+        }
+        // The effects of the PC and those of the chips take turns.
+        if matches!(job, Job::Change(_) | Job::Stop)
+            && let Err(error) = live.stop()
+        {
             return Report::Failed(Failure::Other(error.to_string()));
         }
         let bus = match self.bus.take().map_or_else(open, Ok) {
@@ -132,8 +171,8 @@ impl<B: Bus> Machine<B> {
             Err(error) => return Report::Blocked(error.into()),
         };
         let (report, works) = match job {
-            Job::Look => {
-                let report = look(bus, untested);
+            Job::Look | Job::Stop | Job::Play(_) | Job::Watch => {
+                let report = look(bus, untested, live.state());
                 self.found = match &report {
                     Report::Found { controllers, .. } => {
                         controllers.iter().map(|found| found.address).collect()
@@ -171,7 +210,7 @@ impl<B: Bus> Machine<B> {
     }
 }
 
-fn look(bus: &mut impl Bus, untested: Option<String>) -> Report {
+fn look(bus: &mut impl Bus, untested: Option<String>, live: State) -> Report {
     match controllers(bus) {
         Ok(mut controllers) => {
             controllers.retain(Controller::is_supported);
@@ -181,6 +220,7 @@ fn look(bus: &mut impl Bus, untested: Option<String>) -> Report {
             Report::Found {
                 controllers,
                 untested,
+                live,
             }
         }
         Err(error) => Report::Blocked(Blocked::Other(error.to_string())),
@@ -244,6 +284,8 @@ mod tests {
     use dimmglow_core::bus::BusError;
     use dimmglow_core::effect::Mode;
     use dimmglow_core::fake::{FakeBus, FakeChip};
+    use dimmglow_core::live::{LiveEffect, LiveMode};
+    use dimmglow_live::fake::Resident;
 
     use super::*;
 
@@ -331,6 +373,7 @@ mod tests {
             &memory("G Skill Intl", part_number),
             open,
             Duration::ZERO,
+            &Resident::new().control(),
         )
     }
 
@@ -352,12 +395,14 @@ mod tests {
         let Report::Found {
             controllers,
             untested,
+            live,
         } = ask(&mut bus, KNOWN, &Job::Look)
         else {
             panic!("nothing found")
         };
         let addresses: Vec<Address> = controllers.iter().map(|c| c.address).collect();
         assert_eq!((addresses, untested), (vec![at(0x70), at(0x72)], None));
+        assert_eq!(live, State::default());
         assert!(bus.chips.values().all(|chip| chip.written.is_empty()));
     }
 
@@ -365,7 +410,13 @@ mod tests {
     fn the_bus_stays_closed_without_gskill_memory() {
         let open = || -> Result<FakeBus, Closed> { panic!("the bus was opened") };
         let modules = memory("Corsair", KNOWN);
-        let report = Machine::default().answer(&Job::Look, &modules, open, Duration::ZERO);
+        let report = Machine::default().answer(
+            &Job::Look,
+            &modules,
+            open,
+            Duration::ZERO,
+            &Resident::new().control(),
+        );
         assert_eq!(report, Report::Blocked(Blocked::NoGskill));
     }
 
@@ -374,7 +425,13 @@ mod tests {
         let open = || Err::<FakeBus, _>(Closed);
         let known = memory("G Skill Intl", KNOWN);
         assert_eq!(
-            Machine::default().answer(&Job::Look, &known, open, Duration::ZERO),
+            Machine::default().answer(
+                &Job::Look,
+                &known,
+                open,
+                Duration::ZERO,
+                &Resident::new().control()
+            ),
             Report::Blocked(Blocked::NoDriver)
         );
         assert_eq!(
@@ -476,7 +533,13 @@ mod tests {
                 }
                 Ok::<_, Closed>(bus)
             };
-            self.machine.answer(job, &modules, open, Duration::ZERO)
+            self.machine.answer(
+                job,
+                &modules,
+                open,
+                Duration::ZERO,
+                &Resident::new().control(),
+            )
         }
 
         fn bus(&mut self) -> &mut FakeBus {
@@ -565,5 +628,84 @@ mod tests {
         near(None, 3.0);
         // A step that the effect does not have tells nothing.
         near(Some(200), 3.0);
+    }
+
+    #[test]
+    fn the_effects_of_the_pc_and_of_the_chips_take_turns() {
+        let resident = Resident::new();
+        let control = resident.control();
+        let modules = memory("G Skill Intl", "F5-B");
+        let mut machine = Machine::default();
+        let mut ask = |job: &Job, plays: bool| {
+            let open = || {
+                assert_eq!(resident.plays(), plays, "both write to the memory");
+                Ok::<_, Closed>(two_modules())
+            };
+            let report = machine.answer(job, &modules, open, Duration::ZERO, &control);
+            machine.bus = None;
+            report
+        };
+        let mut wish = Wish {
+            effect: LiveEffect::new(LiveMode::Wave),
+            origin: 12.0,
+            at_login: true,
+            accept_untested: false,
+        };
+        assert_eq!(ask(&Job::Watch, false), Report::Live(State::default()));
+        let refusal = ask(&Job::Play(wish.clone()), false);
+        assert!(matches!(refusal, Report::Failed(Failure::Other(why)) if why.contains("F5-B")));
+        assert!(!resident.plays());
+
+        wish.accept_untested = true;
+        let Report::Live(state) = ask(&Job::Play(wish.clone()), false) else {
+            panic!("it does not play")
+        };
+        assert!(state.running && resident.plays() && resident.has_autostart());
+        assert_eq!(state.settings.as_ref().unwrap().effect, wish.effect);
+        assert_eq!(ask(&Job::Watch, true), Report::Live(state.clone()));
+        let Report::Found { live, .. } = ask(&Job::Look, true) else {
+            panic!("nothing found")
+        };
+        assert_eq!(live, state);
+
+        let Report::Found { live, .. } = ask(&Job::Stop, false) else {
+            panic!("nothing found")
+        };
+        assert!(!live.running && !resident.plays() && !resident.has_autostart());
+
+        assert!(matches!(ask(&Job::Play(wish), false), Report::Live(_)));
+        let mut change = rainbow(&[0x70], Storage::Temporary);
+        let refusal = ask(&Job::Change(change.clone()), true);
+        assert!(matches!(refusal, Report::Failed(_)) && resident.plays());
+        change.accept_untested = true;
+        assert!(matches!(
+            ask(&Job::Change(change), false),
+            Report::Changed(_)
+        ));
+        assert!(!resident.plays());
+    }
+
+    #[test]
+    fn an_effect_that_does_not_start_says_why() {
+        assert_eq!(Failure::from(End::Rival), Failure::Rival);
+        let other = End::Failed("no bus".into());
+        assert_eq!(Failure::from(other), Failure::Other("no bus".into()));
+        let resident = Resident::refusing(End::Rival);
+        let wish = Wish {
+            effect: LiveEffect::new(LiveMode::Wave),
+            origin: 12.0,
+            at_login: false,
+            accept_untested: false,
+        };
+        let modules = memory("G Skill Intl", KNOWN);
+        let open = || -> Result<FakeBus, Closed> { panic!("the resident has a bus of its own") };
+        let report = Machine::default().answer(
+            &Job::Play(wish),
+            &modules,
+            open,
+            Duration::ZERO,
+            &resident.control(),
+        );
+        assert_eq!(report, Report::Failed(Failure::Rival));
     }
 }

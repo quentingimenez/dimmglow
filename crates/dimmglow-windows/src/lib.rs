@@ -3,17 +3,29 @@
 
 #![cfg(windows)]
 
+mod autostart;
+mod com;
+mod events;
 mod firmware;
 mod folder;
 mod language;
+mod launch;
 mod mutex;
 mod pawnio;
 mod smbus;
+mod sound;
+mod thermometer;
+mod timer;
 
+pub use autostart::set_autostart;
+pub use events::{Event, Events};
 pub use firmware::memory_modules;
-pub use folder::folder;
+pub use folder::{folder, programs};
 pub use language::is_french;
+pub use launch::launch;
 pub use smbus::{LockedBus, OpenError, WindowsBus};
+pub use sound::Ear;
+pub use thermometer::Thermometer;
 
 #[cfg(test)]
 mod handles {

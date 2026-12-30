@@ -4,7 +4,10 @@ use dimmglow_core::bus::Address;
 use dimmglow_core::effect::{Color, Effect, Mode, Speed};
 use dimmglow_core::ene::{Controller, Storage};
 
+use dimmglow_live::control::State;
+
 use crate::clock::Clock;
+use crate::live::Live;
 use crate::machine::{Blocked, Change, Failure, Job, Report};
 use crate::preview::{LAG, counts};
 
@@ -201,6 +204,15 @@ impl Module {
     }
 }
 
+/// The two kinds of effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    /// The memory plays them by itself.
+    Chip,
+    /// The PC animates them.
+    Pc,
+}
+
 /// What the line next to the buttons says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -210,6 +222,8 @@ pub enum Notice {
     Sending,
     Tried,
     Saved,
+    /// The PC animates what the window shows.
+    Running,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,6 +250,12 @@ pub struct Model {
     pub screen: Screen,
     pub modules: Vec<Module>,
     pub choice: Choice,
+    pub tab: Tab,
+    pub live: Live,
+    /// Whether a start or a stop of the effect of the PC is on its way.
+    moving: bool,
+    /// Why the effect of the PC does not play, when it should.
+    live_failure: Option<Failure>,
     untested: Option<String>,
     /// Whether the user went on with untested memory, and it worked.
     accepted: bool,
@@ -249,7 +269,7 @@ pub struct Model {
     delay: f64,
     /// What the last change did, until the user chooses something else.
     outcome: Option<Storage>,
-    /// Whether an answer to [`Job::Listen`] is on its way.
+    /// Whether an answer to [`Job::Listen`] or [`Job::Watch`] is on its way.
     listening: bool,
     /// When to listen to the modules again.
     next: f64,
@@ -261,6 +281,10 @@ impl Default for Model {
             screen: Screen::Looking,
             modules: Vec::new(),
             choice: Choice::new(),
+            tab: Tab::Chip,
+            live: Live::default(),
+            moving: false,
+            live_failure: None,
             untested: None,
             accepted: false,
             failure: None,
@@ -278,7 +302,9 @@ impl Default for Model {
 impl Model {
     pub fn notice(&self) -> Notice {
         match self.outcome {
-            _ if self.sending.is_some() => Notice::Sending,
+            _ if self.is_busy() => Notice::Sending,
+            _ if self.tab == Tab::Pc && self.live.is_shown() => Notice::Running,
+            _ if self.tab == Tab::Pc => Notice::Preview,
             Some(Storage::Temporary) => Notice::Tried,
             Some(Storage::Stored) => Notice::Saved,
             None if self.picked() == 0 => Notice::NoModule,
@@ -287,7 +313,11 @@ impl Model {
     }
 
     pub fn alert(&self) -> Option<Alert> {
-        let failed = self.failure.clone().map(Alert::Failed);
+        let failure = match self.tab {
+            Tab::Chip => &self.failure,
+            Tab::Pc => &self.live_failure,
+        };
+        let failed = failure.clone().map(Alert::Failed);
         failed.or_else(|| self.untested.clone().map(Alert::Untested))
     }
 
@@ -295,11 +325,42 @@ impl Model {
         self.modules.iter().filter(|module| module.picked).count()
     }
 
+    /// Whether something is on its way to the memory.
+    fn is_busy(&self) -> bool {
+        self.sending.is_some() || self.moving
+    }
+
+    /// Whether the PC can start an effect.
+    pub fn can_play(&self) -> bool {
+        self.screen == Screen::Ready && !self.is_busy() && self.untested.is_none()
+    }
+
+    pub fn can_stop(&self) -> bool {
+        self.screen == Screen::Ready && !self.is_busy() && self.live.is_playing()
+    }
+
+    pub fn play(&mut self) -> Option<Job> {
+        if !self.can_play() {
+            return None;
+        }
+        self.moving = true;
+        self.live_failure = None;
+        Some(Job::Play(self.live.wish(self.accepted)))
+    }
+
+    pub fn stop(&mut self) -> Option<Job> {
+        if !self.can_stop() {
+            return None;
+        }
+        self.moving = true;
+        Some(Job::Stop)
+    }
+
     /// Whether the buttons that change the memory work.
     pub fn can_change(&self) -> bool {
         self.screen == Screen::Ready
             && self.picked() > 0
-            && self.sending.is_none()
+            && !self.is_busy()
             && self.untested.is_none()
     }
 
@@ -353,11 +414,16 @@ impl Model {
         Some((effect, now - self.sent - self.delay - LAG * place as f64))
     }
 
-    /// Asks from time to time where the modules are in the effects that the window shows.
+    /// Asks from time to time where the modules are in the effects that the window shows, or
+    /// whether the PC still animates one.
     pub fn listen(&mut self, now: f64) -> Option<Job> {
-        let busy = self.listening || self.sending.is_some();
+        let busy = self.listening || self.is_busy();
         if busy || self.screen != Screen::Ready || now < self.next {
             return None;
+        }
+        if self.tab == Tab::Pc || self.live.is_playing() {
+            self.listening = true;
+            return Some(Job::Watch);
         }
         let real = (0..self.modules.len()).filter(|&module| self.played(module, now).is_some());
         let heard: Vec<Address> = real
@@ -415,9 +481,11 @@ impl Model {
 
     /// The first change of memory that nobody has tested: one module, and nothing stored.
     pub fn first_trial(&mut self, now: f64) -> Option<Job> {
-        if self.untested.is_none() || self.sending.is_some() {
+        if self.untested.is_none() || self.is_busy() {
             return None;
         }
+        // The effects of the PC are for all the modules at once.
+        self.tab = Tab::Chip;
         for (i, module) in self.modules.iter_mut().enumerate() {
             module.picked = i == 0;
         }
@@ -428,6 +496,8 @@ impl Model {
     pub fn retry(&mut self, now: f64) -> Option<Job> {
         if self.untested.is_some() {
             self.first_trial(now)
+        } else if self.tab == Tab::Pc {
+            self.play()
         } else {
             self.change(self.last, now)
         }
@@ -450,8 +520,17 @@ impl Model {
         Job::Change(change)
     }
 
-    /// Takes what came back from the memory at the time `now`.
-    pub fn receive(&mut self, report: Report, now: f64) {
+    /// Takes what the PC plays, at the time `since` 1970.
+    fn know(&mut self, state: &State, since: f64) {
+        self.live.know(state, since);
+        if let Some(end) = &state.end {
+            self.live_failure = Some(end.clone().into());
+        }
+    }
+
+    /// Takes what came back from the memory at the time `now` of the window, which is `since`
+    /// seconds after 1970.
+    pub fn receive(&mut self, report: Report, now: f64, since: f64) {
         if std::mem::take(&mut self.listening) {
             // The answers come in the order of the jobs, so this one is not for the user.
             self.next = match report {
@@ -460,6 +539,10 @@ impl Model {
                     now + PAUSE
                 }
                 Report::Heard(_) => now + LONG_PAUSE,
+                Report::Live(state) => {
+                    self.know(&state, since);
+                    now + PAUSE
+                }
                 // Asking again could show a password prompt that nobody expects.
                 _ => f64::INFINITY,
             };
@@ -469,24 +552,55 @@ impl Model {
             Report::Found {
                 controllers,
                 untested,
+                live,
             } => {
+                // The answer to a stop leaves the choices as they are.
+                let stopped = std::mem::take(&mut self.moving);
+                self.know(&live, since);
+                let before = std::mem::take(&mut self.modules);
                 self.modules = controllers
                     .into_iter()
                     .map(|controller| Module::new(controller, now))
                     .collect();
+                if stopped {
+                    for module in &mut self.modules {
+                        let same = before.iter().find(|m| m.address == module.address);
+                        module.picked = same.is_none_or(|m| m.picked);
+                    }
+                } else {
+                    self.choice.follow(&self.modules);
+                    if self.live.is_playing() || self.live_failure.is_some() {
+                        self.tab = Tab::Pc;
+                    }
+                }
                 self.next = now;
                 self.untested = untested.filter(|_| !self.accepted);
-                self.choice.follow(&self.modules);
                 self.stay_in_list();
                 self.screen = Screen::Ready;
             }
             Report::Blocked(blocked) => {
                 self.sending = None;
+                self.moving = false;
                 self.touch();
                 self.screen = Screen::Blocked(blocked);
             }
             Report::Heard(_) => {}
+            Report::Live(state) => {
+                self.moving = false;
+                self.know(&state, since);
+                self.next = now + PAUSE;
+                // The chips play nothing by themselves meanwhile.
+                for module in &mut self.modules {
+                    module.playing = None;
+                }
+                self.touch();
+            }
+            Report::Failed(failure) if std::mem::take(&mut self.moving) => {
+                self.live_failure = Some(failure);
+            }
             Report::Changed(started) => {
+                self.live.stopped();
+                self.live_failure = None;
                 self.time(&started, now);
                 self.changed(Some(&started), now);
                 self.next = now + PAUSE;
@@ -553,7 +667,11 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    use dimmglow_core::live::LiveMode;
+    use dimmglow_live::folder::End;
+
     use super::*;
+    use crate::live::tests::playing;
 
     const DDR5: &str = "AUDA0-E6K5-0101";
     const RED: Color = color(255, 0, 0);
@@ -588,8 +706,10 @@ mod tests {
             Report::Found {
                 controllers,
                 untested: untested.map(Into::into),
+                live: State::default(),
             },
             0.0,
+            1000.0,
         );
         assert_eq!(model.screen, Screen::Ready);
         model
@@ -669,7 +789,7 @@ mod tests {
             "one change at a time"
         );
 
-        model.receive(Report::Changed(vec![]), 0.0);
+        model.receive(Report::Changed(vec![]), 0.0, 1000.0);
         assert_eq!(model.notice(), Notice::Saved);
         assert_eq!(model.modules[1].playing, Some(rainbow.clone()));
         assert_eq!(model.shown(1), Some(rainbow));
@@ -681,7 +801,7 @@ mod tests {
     fn a_new_choice_is_a_preview_again() {
         let mut model = two_dark_modules();
         model.change(Storage::Temporary, 0.0);
-        model.receive(Report::Changed(vec![]), 0.0);
+        model.receive(Report::Changed(vec![]), 0.0, 1000.0);
         assert_eq!(model.notice(), Notice::Tried);
         model.touch();
         assert_eq!(model.notice(), Notice::Preview);
@@ -689,7 +809,7 @@ mod tests {
         model.change(Storage::Temporary, 0.0);
         model.touch();
         assert_eq!(model.notice(), Notice::Sending);
-        model.receive(Report::Changed(vec![]), 0.0);
+        model.receive(Report::Changed(vec![]), 0.0, 1000.0);
         assert_eq!(model.notice(), Notice::Preview, "chosen while sending");
     }
 
@@ -709,7 +829,7 @@ mod tests {
     fn another_program_leads_to_a_second_try() {
         let mut model = two_dark_modules();
         model.change(Storage::Stored, 0.0);
-        model.receive(Report::Failed(Failure::Rival), 0.0);
+        model.receive(Report::Failed(Failure::Rival), 0.0, 1000.0);
         assert_eq!(model.alert(), Some(Alert::Failed(Failure::Rival)));
         assert_eq!(model.notice(), Notice::Preview);
         assert_eq!(model.modules[0].playing, None);
@@ -727,28 +847,30 @@ mod tests {
 
         model.first_trial(0.0);
         assert_eq!(model.first_trial(0.0), None, "one change at a time");
-        model.receive(Report::Failed(Failure::Rival), 0.0);
+        model.receive(Report::Failed(Failure::Rival), 0.0, 1000.0);
         assert_eq!(model.alert(), Some(Alert::Failed(Failure::Rival)));
         let change = sent(model.retry(0.0));
         assert_eq!(
             (change.effects.len(), change.storage, change.accept_untested),
             (1, Storage::Temporary, true)
         );
-        model.receive(Report::Changed(vec![]), 0.0);
+        model.receive(Report::Changed(vec![]), 0.0, 1000.0);
         assert_eq!(model.alert(), None);
         assert_eq!(model.first_trial(0.0), None);
         model.toggle(1);
         let change = sent(model.change(Storage::Stored, 0.0));
         assert_eq!((change.effects.len(), change.accept_untested), (2, true));
 
-        model.receive(Report::Blocked(Blocked::NoDriver), 0.0);
+        model.receive(Report::Blocked(Blocked::NoDriver), 0.0, 1000.0);
         model.look();
         model.receive(
             Report::Found {
                 controllers: vec![off(0x70)],
                 untested: Some("F5-B".into()),
+                live: State::default(),
             },
             0.0,
+            1000.0,
         );
         assert_eq!(model.alert(), None, "the user already agreed");
     }
@@ -757,7 +879,7 @@ mod tests {
     fn a_blocked_window_changes_nothing() {
         let mut model = two_dark_modules();
         model.change(Storage::Temporary, 0.0);
-        model.receive(Report::Blocked(Blocked::NoDriver), 0.0);
+        model.receive(Report::Blocked(Blocked::NoDriver), 0.0, 1000.0);
         assert_eq!(model.screen, Screen::Blocked(Blocked::NoDriver));
         assert_eq!(model.change(Storage::Temporary, 0.0), None);
         assert_ne!(model.notice(), Notice::Sending);
@@ -878,14 +1000,22 @@ mod tests {
         let both = Some(Job::Listen(vec![at(0x70), at(0x71)]));
         assert_eq!(model.listen(0.0), both);
         assert_eq!(model.listen(5.0), None, "one at a time");
-        model.receive(Report::Heard(vec![(at(0x70), 10), (at(0x71), 8)]), 5.0);
+        model.receive(
+            Report::Heard(vec![(at(0x70), 10), (at(0x71), 8)]),
+            5.0,
+            1000.0,
+        );
         assert!(at_step(&model, 0, 5.0, 10.0) && at_step(&model, 1, 5.0, 8.0));
         assert_eq!(model.listen(5.9), None);
         assert_eq!(model.listen(6.0), both);
-        model.receive(Report::Heard(vec![]), 6.0);
+        model.receive(Report::Heard(vec![]), 6.0, 1000.0);
         assert_eq!(model.listen(15.9), None, "no module answered");
         assert_eq!(model.listen(16.0), both);
-        model.receive(Report::Heard(vec![(at(0x70), 10), (at(0x71), 8)]), 16.0);
+        model.receive(
+            Report::Heard(vec![(at(0x70), 10), (at(0x71), 8)]),
+            16.0,
+            1000.0,
+        );
 
         // Another choice is a preview, except for the module that keeps its effect.
         model.choice.speed = Speed::Slow;
@@ -935,13 +1065,13 @@ mod tests {
             // The user is faster than the answer.
             let change = model.change(Storage::Temporary, 0.0);
             assert!(change.is_some());
-            model.receive(report, 1.0);
+            model.receive(report, 1.0, 1000.0);
             assert_eq!(model.screen, Screen::Ready);
             assert_eq!((model.alert(), model.notice()), (None, Notice::Sending));
             assert_eq!(model.listen(1e6), None);
             // It starts again after a change that worked.
             let started = vec![(at(0x70), 1200), (at(0x71), 1160)];
-            model.receive(Report::Changed(started), 10.0);
+            model.receive(Report::Changed(started), 10.0, 1000.0);
             assert_eq!(model.notice(), Notice::Tried);
             assert_eq!(model.listen(10.9), None);
             assert!(model.listen(11.0).is_some());
@@ -952,7 +1082,7 @@ mod tests {
     fn a_module_that_cannot_be_heard_waits_for_a_new_look() {
         let mut model = two_waves();
         model.listen(0.0).unwrap();
-        model.receive(Report::Blocked(Blocked::NoRights), 1.0);
+        model.receive(Report::Blocked(Blocked::NoRights), 1.0, 1000.0);
         assert_eq!(model.listen(1e6), None);
         model.look();
         assert_eq!(model.listen(1e6), None, "the modules are not known");
@@ -961,8 +1091,9 @@ mod tests {
         let found = Report::Found {
             controllers: vec![wave],
             untested: None,
+            live: State::default(),
         };
-        model.receive(found, 1e6);
+        model.receive(found, 1e6, 1000.0);
         assert!(model.listen(1e6).is_some());
     }
 
@@ -979,6 +1110,7 @@ mod tests {
         model.receive(
             Report::Changed(vec![(at(0x71), 1160), (at(0x70), 1200)]),
             2.0,
+            1000.0,
         );
         let played = [0, 1].map(|module| model.played(module, 3.0).unwrap());
         assert!((played[0] - 2.2).abs() < 1e-9 && (played[1] - 2.16).abs() < 1e-9);
@@ -993,6 +1125,7 @@ mod tests {
             model.receive(
                 Report::Heard(vec![(at(0x70), first), (at(0x71), second)]),
                 0.5,
+                1000.0,
             );
             assert!(at_step(&model, 0, 0.5, f64::from(first) + 0.5));
             assert!(at_step(&model, 1, 0.5, f64::from(second) + 0.5));
@@ -1002,12 +1135,20 @@ mod tests {
         // After a change, each module keeps the turns that it really played.
         let mut model = two_waves();
         model.listen(0.0).unwrap();
-        model.receive(Report::Heard(vec![(at(0x70), 0), (at(0x71), 0)]), 0.0);
+        model.receive(
+            Report::Heard(vec![(at(0x70), 0), (at(0x71), 0)]),
+            0.0,
+            1000.0,
+        );
         model.toggle(0);
         model.change(Storage::Temporary, 0.0).unwrap();
-        model.receive(Report::Changed(vec![(at(0x71), 0)]), 100.0);
+        model.receive(Report::Changed(vec![(at(0x71), 0)]), 100.0, 1000.0);
         model.listen(101.0).unwrap();
-        model.receive(Report::Heard(vec![(at(0x70), 25), (at(0x71), 25)]), 101.0);
+        model.receive(
+            Report::Heard(vec![(at(0x70), 25), (at(0x71), 25)]),
+            101.0,
+            1000.0,
+        );
         assert!(model.played(1, 101.0).unwrap() < 1.1);
         assert_eq!(model.modules[1].playing, Some(wave()));
     }
@@ -1022,6 +1163,7 @@ mod tests {
                 model.receive(
                     Report::Heard(vec![(at(0x70), 200), (at(0x71), real as u8)]),
                     now,
+                    1000.0,
                 );
             }
         }
@@ -1045,7 +1187,7 @@ mod tests {
 
         // They started 0.5 s after the click: the next change knows.
         let started = vec![(at(0x70), 1000), (at(0x71), 950)];
-        model.receive(Report::Changed(started), 11.5);
+        model.receive(Report::Changed(started), 11.5, 1000.0);
         assert!(near(model.played(0, 11.5), 1.0));
         model.choice.speed = Speed::Fast;
         model.toggle(0);
@@ -1053,7 +1195,7 @@ mod tests {
         assert_eq!(model.played(1, 20.49), None);
         assert!(near(model.played(1, 20.6), 0.1), "the first of this change");
         // Storing may start the effect again, which tells nothing about the delay.
-        model.receive(Report::Changed(vec![(at(0x71), 100)]), 21.6);
+        model.receive(Report::Changed(vec![(at(0x71), 100)]), 21.6, 1000.0);
         assert!(near(Some(model.delay), 0.5));
     }
 
@@ -1064,7 +1206,132 @@ mod tests {
         model.change(Storage::Temporary, 5.0).unwrap();
         assert_eq!(model.played(0, 5.2), Some(before));
         assert!((model.played(0, 5.4).unwrap() - 0.1).abs() < 1e-9);
-        model.receive(Report::Failed(Failure::Rival), 6.0);
+        model.receive(Report::Failed(Failure::Rival), 6.0, 1000.0);
         assert_eq!(model.played(0, 6.0), None);
+    }
+
+    fn found(live: State) -> Report {
+        let off = |address| controller(address, Mode::Off, vec![Color::BLACK; 4]);
+        Report::Found {
+            controllers: vec![off(0x70), off(0x71)],
+            untested: None,
+            live,
+        }
+    }
+
+    fn opened(live: State) -> Model {
+        let mut model = Model::default();
+        model.look();
+        model.receive(found(live), 0.0, 1000.0);
+        model
+    }
+
+    #[test]
+    fn opens_on_the_tab_of_what_plays() {
+        assert_eq!(opened(State::default()).tab, Tab::Chip);
+        let model = opened(playing(LiveMode::Wave));
+        assert_eq!((model.tab, model.notice()), (Tab::Pc, Notice::Running));
+        let mut ended = playing(LiveMode::Wave);
+        (ended.running, ended.end) = (false, Some(End::Rival));
+        let model = opened(ended);
+        assert_eq!(model.tab, Tab::Pc, "the user learns why it is dark");
+        assert_eq!(model.alert(), Some(Alert::Failed(Failure::Rival)));
+    }
+
+    #[test]
+    fn a_stop_leaves_the_choices_of_the_other_tab() {
+        let mut model = opened(playing(LiveMode::Wave));
+        model.choice.kind = Mode::Rainbow;
+        model.toggle(1);
+        assert_eq!(model.stop(), Some(Job::Stop));
+        assert_eq!((model.stop(), model.play()), (None, None), "one at a time");
+        assert!(!model.can_change());
+        model.receive(found(State::default()), 1.0, 1001.0);
+        assert_eq!((model.tab, model.notice()), (Tab::Pc, Notice::Preview));
+        assert_eq!((model.choice.kind, model.picked()), (Mode::Rainbow, 1));
+        assert!(!model.modules[1].picked);
+        assert_eq!(
+            model.modules[0].playing.as_ref().map(Effect::mode),
+            Some(Mode::Off)
+        );
+        assert_eq!(model.stop(), None, "nothing plays");
+        assert!(model.can_play());
+    }
+
+    #[test]
+    fn the_window_watches_what_the_pc_plays() {
+        let mut model = opened(playing(LiveMode::Wave));
+        assert_eq!(model.listen(0.0), Some(Job::Watch));
+        assert_eq!(model.listen(0.0), None, "one question at a time");
+        // A start leaves before the answer to the question.
+        model.live.effect.brightness = 50;
+        assert!(model.play().is_some());
+        model.receive(Report::Live(playing(LiveMode::Wave)), 0.0, 1000.0);
+        assert_eq!(model.notice(), Notice::Sending);
+        let mut state = playing(LiveMode::Wave);
+        state.settings.as_mut().unwrap().effect.brightness = 50;
+        model.receive(Report::Live(state.clone()), 0.0, 1000.0);
+        assert_eq!(model.notice(), Notice::Running);
+        assert_eq!(model.listen(PAUSE / 2.0), None);
+        assert_eq!(model.listen(PAUSE), Some(Job::Watch));
+
+        (state.running, state.end) = (false, Some(End::Failed("gone".into())));
+        model.receive(Report::Live(state), PAUSE, 1000.0);
+        assert_eq!(model.listen(PAUSE * 1.9), None, "a pause after each answer");
+        assert_eq!(model.listen(PAUSE * 2.0), Some(Job::Watch));
+        model.listening = false;
+        assert_eq!(model.notice(), Notice::Preview);
+        let failure = Failure::Other("gone".into());
+        assert_eq!(model.alert(), Some(Alert::Failed(failure)));
+        assert!(matches!(model.retry(PAUSE), Some(Job::Play(_))));
+        assert_eq!(model.alert(), None);
+    }
+
+    #[test]
+    fn it_watches_from_both_tabs() {
+        let mut model = opened(playing(LiveMode::Wave));
+        model.tab = Tab::Chip;
+        assert_eq!(model.listen(0.0), Some(Job::Watch), "it plays");
+        let mut model = opened(State::default());
+        model.tab = Tab::Pc;
+        assert_eq!(
+            model.listen(0.0),
+            Some(Job::Watch),
+            "a command may start it"
+        );
+    }
+
+    #[test]
+    fn the_effects_of_the_pc_and_of_the_chips_replace_each_other() {
+        let mut model = opened(State::default());
+        model.tab = Tab::Pc;
+        assert!(model.play().is_some());
+        model.receive(Report::Live(playing(LiveMode::Rainbow)), 0.0, 1000.0);
+        assert!(model.modules.iter().all(|module| module.playing.is_none()));
+
+        model.tab = Tab::Chip;
+        assert_eq!(model.notice(), Notice::Preview);
+        model.change(Storage::Temporary, 0.0);
+        assert!(!model.can_play() && !model.can_stop());
+        model.receive(Report::Changed(vec![]), 0.0, 1000.0);
+        assert!(!model.live.is_playing());
+        model.tab = Tab::Pc;
+        assert_eq!(model.notice(), Notice::Preview);
+    }
+
+    #[test]
+    fn untested_memory_starts_with_the_chips() {
+        let off = controller(0x70, Mode::Off, vec![Color::BLACK; 4]);
+        let mut model = with(vec![off], Some("F5-B"));
+        model.tab = Tab::Pc;
+        assert_eq!(model.alert(), Some(Alert::Untested("F5-B".into())));
+        assert_eq!(model.play(), None);
+        assert!(sent(model.first_trial(0.0)).accept_untested);
+        assert_eq!(model.tab, Tab::Chip);
+        model.receive(Report::Changed(vec![]), 0.0, 1000.0);
+        let Some(Job::Play(wish)) = model.play() else {
+            panic!("the trial worked")
+        };
+        assert!(wish.accept_untested);
     }
 }

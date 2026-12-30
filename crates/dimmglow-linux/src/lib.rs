@@ -6,12 +6,14 @@
 mod adapter;
 mod firmware;
 mod smbus;
+mod thermometer;
 
 use std::fmt;
 use std::io;
 
 pub use firmware::memory_modules;
 pub use smbus::{LinuxBus, LockedBus};
+pub use thermometer::Thermometer;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpenError {

@@ -1,0 +1,31 @@
+[package]
+name = "dimmglow-live"
+description = "Plays the effects of DimmGlow that the PC animates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# A simulated resident, for the tests of the programs that control it.
+fake = []
+
+[dependencies]
+dimmglow-core = { path = "../dimmglow-core", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+dimmglow-windows = { path = "../dimmglow-windows" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dimmglow-linux = { path = "../dimmglow-linux" }
+
+[dev-dependencies]
+dimmglow-core = { path = "../dimmglow-core", features = ["fake"] }
+proptest = "1"
+
+[lints]
+workspace = true
