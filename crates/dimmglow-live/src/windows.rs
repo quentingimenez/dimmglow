@@ -7,7 +7,8 @@ use std::{fs, io, thread};
 use dimmglow_core::live::Heard;
 use dimmglow_core::smbios::MemoryModule;
 use dimmglow_windows::{
-    Ear, Events, Thermometer, WindowsBus, launch, memory_modules, programs, set_autostart,
+    Ear, Events, Thermometer, Tray, WindowsBus, is_french, launch, memory_modules, open_window,
+    programs, set_autostart,
 };
 
 use crate::control::{Host, now};
@@ -88,6 +89,31 @@ impl Sensors {
     }
 }
 
+/// The window, when the installer put it next to the folder of the resident.
+fn window() -> Option<PathBuf> {
+    let window = folder().parent()?.join("dimmglow-ui.exe");
+    window.is_file().then_some(window)
+}
+
+/// The icon next to the clock.
+fn tray(french: bool, has_window: bool) -> Tray {
+    let (tip, open, stop) = if french {
+        (
+            "DimmGlow : un effet animé par le PC joue",
+            "Ouvrir DimmGlow",
+            "Arrêter l'effet",
+        )
+    } else {
+        (
+            "DimmGlow: an effect that the PC animates is playing",
+            "Open DimmGlow",
+            "Stop the effect",
+        )
+    };
+    let open = has_window.then_some(open);
+    Tray { tip, open, stop }
+}
+
 #[derive(Default)]
 pub struct ThisPc {
     bus: Option<WindowsBus>,
@@ -118,10 +144,23 @@ impl Machine for ThisPc {
     }
 
     fn wait(&mut self, seconds: f64) -> Event {
-        let events = self.events.get_or_insert_with(Events::listen);
+        let events = (self.events)
+            .get_or_insert_with(|| Events::listen(Some(tray(is_french(), window().is_some()))));
         match events.wait(Duration::from_secs_f64(seconds)) {
             Some(dimmglow_windows::Event::Woke) => Event::Woke,
             Some(dimmglow_windows::Event::Leave) => Event::Leave,
+            Some(dimmglow_windows::Event::Open) => {
+                if let Some(window) = window() {
+                    // The user sees that nothing opens.
+                    let _ = open_window(&window);
+                }
+                Event::Nothing
+            }
+            Some(dimmglow_windows::Event::Stop) => {
+                // A task that stays finds that nothing has to play.
+                let _ = set_autostart(None);
+                Event::Stop
+            }
             None => Event::Nothing,
         }
     }
@@ -138,6 +177,18 @@ impl Machine for ThisPc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_speaks_to_the_user() {
+        for (french, word) in [(true, "Arrêter"), (false, "Stop")] {
+            let tray = tray(french, true);
+            assert!(tray.stop.starts_with(word) && tray.tip.contains("DimmGlow"));
+            assert!(tray.open.is_some_and(|open| open.contains("DimmGlow")));
+            // What Windows cuts.
+            assert!(tray.tip.encode_utf16().count() < 128);
+        }
+        assert_eq!(super::tray(true, false).open, None, "nothing to open");
+    }
 
     #[test]
     fn the_folder_belongs_to_the_administrator() {

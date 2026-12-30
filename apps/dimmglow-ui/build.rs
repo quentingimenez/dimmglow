@@ -1,5 +1,6 @@
 //! Tells Windows that the program needs administrator rights, which PawnIO refuses to work without,
-//! and gives it its icon and the name that Windows shows when it asks for them.
+//! and gives it its icon and its name. Windows shows neither when it asks for these rights, as long
+//! as the program is not signed.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

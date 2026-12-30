@@ -19,10 +19,11 @@ next to the files, lets you check the download.
 1. Install [PawnIO](https://pawnio.eu) 2.2.0 or later.
 2. Start `dimmglow-<version>-windows-x86_64-setup.exe`, then DimmGlow from the Start menu.
 
-Windows may warn about an unknown publisher, because the programs are not signed. The installer can
-also add the `dimmglow` command to the terminal, which has to be opened as administrator. Uninstalling
-removes everything, the effect that starts at login included. The zip has the same programs without an
-installer: keep all three in the same folder.
+Windows may warn about an unknown publisher, and shows no icon when it asks for administrator rights,
+because the programs are not signed. The installer can also add the `dimmglow` command to the
+terminal, which has to be opened as administrator. Uninstalling removes everything, the effect that
+starts at login included. The zip has the same programs without an installer: keep all three in the
+same folder.
 
 Some anti-cheat programs are reported to refuse PawnIO: a stored effect stays without it, so PawnIO
 can be removed once the lighting is set. The effects that the PC animates need it all the time.
@@ -85,6 +86,10 @@ A small program without a window, `dimmglow-live`, sends the colours up to 15 ti
 only runs while such an effect plays: `dimmglow live stop`, or any effect that the memory plays by
 itself, ends it. It stores nothing in the memory, which goes back to its own effect. When another
 program keeps taking the lighting back, it leaves and says so.
+
+On Windows, an icon next to the clock shows that it runs. A click opens the window, and its menu also
+stops the effect, for the next logins too. With the zip, the icon only has the menu, to stop the
+effect.
 
 On Windows, `--at-login`, or the box in the window, starts the effect again at each login, through a
 scheduled task named `DimmGlow`. The program, its settings and its log of 256 KB at most are in

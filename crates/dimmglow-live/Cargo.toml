@@ -23,6 +23,10 @@ dimmglow-windows = { path = "../dimmglow-windows" }
 [target.'cfg(target_os = "linux")'.dependencies]
 dimmglow-linux = { path = "../dimmglow-linux" }
 
+[target.'cfg(windows)'.build-dependencies]
+# The icon next to the clock, and the name of the program in the lists of Windows.
+winresource = { version = "0.1.34", default-features = false }
+
 [dev-dependencies]
 dimmglow-core = { path = "../dimmglow-core", features = ["fake"] }
 proptest = "1"

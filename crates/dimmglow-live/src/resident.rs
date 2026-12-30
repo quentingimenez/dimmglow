@@ -44,6 +44,8 @@ pub enum Event {
     Woke,
     /// The session of the user ends.
     Leave,
+    /// The user stops the effect, without the window nor a command.
+    Stop,
 }
 
 /// The PC that the resident runs on.
@@ -155,7 +157,10 @@ fn play(
                     failures = 0;
                     pause = AFTER_WAKE;
                 }
-                Event::Leave => {
+                event @ (Event::Leave | Event::Stop) => {
+                    if event == Event::Stop {
+                        forget(folder);
+                    }
                     release(machine, &mut painter, log);
                     return Ok(());
                 }
@@ -197,9 +202,27 @@ fn connect(
         }
         tries += 1;
         log.write(machine.now(), &reason);
-        if machine.wait(BETWEEN_TRIES) == Event::Leave || wanted(folder).is_none() {
+        let leaves = match machine.wait(BETWEEN_TRIES) {
+            Event::Leave => true,
+            Event::Stop => {
+                forget(folder);
+                true
+            }
+            Event::Woke | Event::Nothing => false,
+        };
+        if leaves || wanted(folder).is_none() {
             return Ok(None);
         }
+    }
+}
+
+/// Nothing has to play any more, not even at the next login.
+fn forget(folder: &Folder) {
+    if let Ok(mut settings) = folder.settings() {
+        settings.on = false;
+        settings.at_login = false;
+        // What a full disk does not let in changes nothing for now: the effect stops anyway.
+        let _ = folder.save(&settings);
     }
 }
 
@@ -697,6 +720,26 @@ mod tests {
                 folder.settings().unwrap().on,
                 "it comes back at the next login"
             );
+        }
+    }
+
+    #[test]
+    fn a_user_who_stops_it_does_not_find_it_again_at_the_next_login() {
+        // While it plays, and while it waits for the driver.
+        for closed in [0, 5] {
+            let scratch = Scratch::new();
+            let folder = &scratch.0;
+            let mut wanted = settings(LiveMode::Rainbow);
+            wanted.at_login = true;
+            folder.save(&wanted).unwrap();
+            let mut fake = Fake::new(folder, |_, _| Event::Stop);
+            fake.closed = closed;
+            assert_eq!(run(folder, &mut fake), Ok(()));
+            assert_eq!(fake.waits.len(), 1);
+            assert_eq!(fake.chip(0x70).register(0x8020), 0, "back to the chip");
+            (wanted.on, wanted.at_login) = (false, false);
+            assert_eq!(folder.settings().unwrap(), wanted, "the effect is kept");
+            assert_eq!(folder.stage(), None);
         }
     }
 
