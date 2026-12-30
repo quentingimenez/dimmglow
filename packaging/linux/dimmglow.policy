@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The question of `pkexec` in the words of DimmGlow. An administrator has to answer each time. -->
+<policyconfig>
+  <vendor>DimmGlow</vendor>
+  <vendor_url>https://github.com/quentingimenez/dimmglow</vendor_url>
+  <icon_name>dimmglow</icon_name>
+  <action id="io.github.quentingimenez.dimmglow.helper">
+    <description>Change the lighting of the memory</description>
+    <description xml:lang="fr">Changer l'éclairage de la mémoire</description>
+    <message>DimmGlow needs administrator rights to reach the lighting of the memory</message>
+    <message xml:lang="fr">DimmGlow a besoin des droits d'administrateur pour accéder à l'éclairage de la mémoire</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/dimmglow-ui</annotate>
+  </action>
+</policyconfig>

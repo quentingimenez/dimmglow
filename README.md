@@ -4,27 +4,45 @@ Lighting of G.SKILL memory with ENE controllers, for Windows and Linux: no resid
 effects that the memory plays by itself, a small one without a window for those that the PC animates,
 no endless log, no leaked handle.
 
-> **Early development.** The Linux side has not been tried on real memory yet.
+> **Tried on one PC so far**: Windows 11 with the memory listed below. Windows 10, Linux, Intel and
+> DDR4 have not been tried on real memory yet.
 
 DimmGlow is not affiliated with G.SKILL.
 
 ## Install
 
-Download the archive for your system from the
-[releases](https://github.com/quentingimenez/dimmglow/releases) and unpack it: there is no installer.
-`SHA256SUMS`, next to the archives, lets you check the download.
+Everything is in the [releases](https://github.com/quentingimenez/dimmglow/releases). `SHA256SUMS`,
+next to the files, lets you check the download.
 
-**Windows 10 and 11.** Install [PawnIO](https://pawnio.eu) 2.2.0 or later. Keep the three
-programs in the same folder. Start `dimmglow-ui.exe` for the window, or open the terminal as administrator for the commands. Windows may warn about an
-unknown publisher, because the program is not signed. Some anti-cheat programs are reported to
-refuse PawnIO: a stored effect stays without it, so PawnIO can be removed once the lighting is set.
-The effects that the PC animates need it all the time.
+### Windows 10 and 11
 
-**Linux, x86-64.** The commands do not depend on the distribution: their program is static. Load the
-`i2c-dev` module with `sudo modprobe i2c-dev`, and put `sudo` before the commands. The driver of the
-bus, `i2c-piix4` for AMD or `i2c-i801` for Intel, usually loads by itself. The window has no package
-yet: `cargo build --release -p dimmglow-ui -p dimmglow-live` makes it. Start it without `sudo`: only its helper gets
-root rights, through `pkexec`.
+1. Install [PawnIO](https://pawnio.eu) 2.2.0 or later.
+2. Start `dimmglow-<version>-windows-x86_64-setup.exe`, then DimmGlow from the Start menu.
+
+Windows may warn about an unknown publisher, because the programs are not signed. The installer can
+also add the `dimmglow` command to the terminal, which has to be opened as administrator. Uninstalling
+removes everything, the effect that starts at login included. The zip has the same programs without an
+installer: keep all three in the same folder.
+
+Some anti-cheat programs are reported to refuse PawnIO: a stored effect stays without it, so PawnIO
+can be removed once the lighting is set. The effects that the PC animates need it all the time.
+
+### Linux, x86-64
+
+| System | How |
+|---|---|
+| Debian 12, Ubuntu 22.04 and later | `sudo apt install ./dimmglow-<version>-linux-x86_64.deb` |
+| Fedora | `sudo dnf install ./dimmglow-<version>-linux-x86_64.rpm` |
+| openSUSE | `sudo zypper install --allow-unsigned-rpm ./dimmglow-<version>-linux-x86_64.rpm` |
+| Arch and others | `chmod +x` the AppImage, then start it: it only has the window |
+| Any, Alpine and NixOS included | The commands in the `.tar.gz`: they are static programs |
+
+The packages have the window and the commands, and load the `i2c-dev` module of the kernel. With the
+AppImage or the archive, load it with `sudo modprobe i2c-dev`. The driver of the bus, `i2c-piix4` for
+AMD or `i2c-i801` for Intel, usually loads by itself.
+
+Put `sudo` before the commands. Start the window without it: only its helper gets root rights, through
+`pkexec`, which asks for a password.
 
 ## Use
 
@@ -111,7 +129,9 @@ cargo xtask verify
 
 The demo is the window with simulated memory: it needs neither the hardware nor any rights.
 `cargo xtask verify` runs the checks of the CI. It needs `cargo-nextest` and `cargo-deny`.
-`cargo xtask package` makes the archive of a release. See [CONTRIBUTING](CONTRIBUTING.md).
+`cargo xtask package` makes the files of a release for the system it runs on. It needs
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) on Windows, `dpkg-deb`, `rpmbuild`, `mksquashfs` and
+`curl` on Linux. See [CONTRIBUTING](CONTRIBUTING.md).
 
 With PawnIO and as administrator, `cargo test -p dimmglow-windows -- --ignored` also checks that the
 real driver leaves no handle open.
@@ -119,6 +139,5 @@ real driver leaves no handle open.
 ## Licence
 
 GPL-3.0-or-later. The PawnIO modules in `crates/dimmglow-windows/modules` keep their own licence,
-LGPL-2.1-or-later. The archives list the libraries that the program contains, with their licences.
-[OpenRGB](https://openrgb.org) documented the ENE registers; none of its code is
-used here.
+LGPL-2.1-or-later. Each download lists the libraries that the programs contain, with their licences.
+[OpenRGB](https://openrgb.org) documented the ENE registers; none of its code is used here.

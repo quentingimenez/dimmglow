@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+# An effect that the PC animates would keep the old program running.
+dimmglow live stop >/dev/null 2>&1 || true

@@ -1,4 +1,5 @@
-//! Tells Windows that the program needs administrator rights: PawnIO refuses it without them.
+//! Tells Windows that the program needs administrator rights, which PawnIO refuses to work without,
+//! and gives it its icon and the name that Windows shows when it asks for them.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -8,5 +9,21 @@ fn main() {
         println!(
             "cargo:rustc-link-arg-bins=/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
         );
+        resources();
     }
 }
+
+#[cfg(windows)]
+fn resources() {
+    const ICON: &str = "../../packaging/windows/dimmglow.ico";
+    println!("cargo:rerun-if-changed={ICON}");
+    let mut resources = winresource::WindowsResource::new();
+    resources.set_icon(ICON);
+    resources.set("FileDescription", "DimmGlow");
+    resources.set("ProductName", "DimmGlow");
+    resources.compile().expect("the Windows SDK has rc.exe");
+}
+
+/// The resource compiler only runs on Windows.
+#[cfg(not(windows))]
+fn resources() {}

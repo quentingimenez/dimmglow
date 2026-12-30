@@ -4,6 +4,7 @@
 #![cfg(target_os = "linux")]
 
 mod adapter;
+mod appimage;
 mod firmware;
 mod smbus;
 mod thermometer;
@@ -11,6 +12,7 @@ mod thermometer;
 use std::fmt;
 use std::io;
 
+pub use appimage::appimage;
 pub use firmware::memory_modules;
 pub use smbus::{LinuxBus, LockedBus};
 pub use thermometer::Thermometer;

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+# At once, without waiting for the next start. A container has no modules.
+if [ "$1" = configure ]; then
+    modprobe i2c-dev 2>/dev/null || true
+fi

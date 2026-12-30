@@ -1,4 +1,4 @@
-//! `cargo xtask package` makes the archive that users download, for the system it runs on.
+//! `cargo xtask package` makes what users download, for the system it runs on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -9,9 +9,11 @@ use std::{env, fs};
 
 use serde_json::Value;
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+use crate::linux;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const TARGET: &str = if cfg!(windows) {
     "x86_64-pc-windows-msvc"
@@ -21,7 +23,7 @@ const TARGET: &str = if cfg!(windows) {
 };
 
 /// What the archive contains. The window needs libraries of the Linux desktop, which a static
-/// program cannot use: it takes a package of its own there.
+/// program cannot use: it is in the packages there.
 const PROGRAMS: &[&str] = if cfg!(windows) {
     &["dimmglow", "dimmglow-ui", "dimmglow-live"]
 } else {
@@ -69,7 +71,10 @@ pub fn run() -> Result<()> {
     for document in DOCUMENTS {
         fs::copy(root.join(document), folder.join(document))?;
     }
-    fs::write(folder.join("LIBRARIES.txt"), notices(&libraries(root)?)?)?;
+    fs::write(
+        folder.join("LIBRARIES.txt"),
+        notices(&libraries(root, TARGET, PROGRAMS)?)?,
+    )?;
     let sysroot = output(
         Command::new("rustc")
             .args(["--print", "sysroot"])
@@ -87,7 +92,33 @@ pub fn run() -> Result<()> {
         }
     }
     println!("made {}", archive(&dist, &name)?.display());
+    if cfg!(windows) {
+        println!("made {}", installer(root, &dist, &name)?.display());
+    } else {
+        for package in linux::packages(root, &dist, &name)? {
+            println!("made {}", package.display());
+        }
+    }
     Ok(())
+}
+
+/// Puts the content of the archive in an installer.
+fn installer(root: &Path, dist: &Path, name: &str) -> Result<PathBuf> {
+    let compiler = ["ProgramFiles(x86)", "LOCALAPPDATA"]
+        .iter()
+        .zip(["", "Programs"])
+        .filter_map(|(variable, folder)| Some(Path::new(&env::var_os(variable)?).join(folder)))
+        .map(|programs| programs.join(r"Inno Setup 6\ISCC.exe"))
+        .find(|compiler| compiler.is_file())
+        .ok_or("Inno Setup 6 is not installed")?;
+    call(
+        Command::new(compiler)
+            .args(["/Q", &format!("/DVersion={VERSION}")])
+            .arg(format!("/DFiles={}", dist.join(name).display()))
+            .arg(format!("/DDist={}", dist.display()))
+            .arg(root.join("packaging/windows/dimmglow.iss")),
+    )?;
+    Ok(dist.join(format!("{name}-setup.exe")))
 }
 
 /// Refuses a program that would not start everywhere.
@@ -132,12 +163,12 @@ fn archive(dist: &Path, name: &str) -> Result<PathBuf> {
 }
 
 /// The libraries inside the programs, without those that only help to build it.
-fn libraries(root: &Path) -> Result<Vec<Library>> {
+pub fn libraries(root: &Path, target: &str, programs: &[&str]) -> Result<Vec<Library>> {
     let tree = [
         "tree",
         "--locked",
         "--target",
-        TARGET,
+        target,
         "--edges",
         "normal,no-proc-macro",
         "--prefix",
@@ -146,7 +177,7 @@ fn libraries(root: &Path) -> Result<Vec<Library>> {
         "--format",
         "{p}",
     ];
-    let packages = PROGRAMS.iter().flat_map(|name| ["--package", name]);
+    let packages = programs.iter().flat_map(|name| ["--package", name]);
     let tree = output(
         Command::new("cargo")
             .args(tree)
@@ -236,9 +267,9 @@ fn library_texts(folder: &Path) -> Result<Vec<String>> {
 }
 
 /// A library that is part of the program.
-struct Library {
+pub struct Library {
     /// Name, version and licence.
-    title: String,
+    pub title: String,
     /// The licence files that it comes with.
     texts: Vec<String>,
 }
@@ -255,7 +286,7 @@ fn give_apache(libraries: &mut [Library], text: &str) {
 }
 
 /// The licences of the libraries, each text once.
-fn notices(libraries: &[Library]) -> std::result::Result<String, String> {
+pub fn notices(libraries: &[Library]) -> std::result::Result<String, String> {
     let mut titles: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for library in libraries {
         if library.texts.is_empty() {
@@ -291,7 +322,7 @@ fn missing_on_some_systems(program: &[u8]) -> Option<&'static str> {
         .map(|&(_, missing)| missing)
 }
 
-fn call(command: &mut Command) -> Result<()> {
+pub fn call(command: &mut Command) -> Result<()> {
     if command.status()?.success() {
         Ok(())
     } else {
@@ -299,7 +330,7 @@ fn call(command: &mut Command) -> Result<()> {
     }
 }
 
-fn output(command: &mut Command) -> Result<String> {
+pub fn output(command: &mut Command) -> Result<String> {
     let output = command.output()?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);

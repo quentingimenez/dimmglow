@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=DimmGlow
+GenericName=Memory lighting
+GenericName[fr]=Éclairage de la mémoire
+Comment=Choose the lighting of G.SKILL memory
+Comment[fr]=Choisir l'éclairage des barrettes de mémoire G.SKILL
+Exec=dimmglow-ui
+Icon=dimmglow
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=RGB;LED;RAM;DIMM;
+StartupWMClass=dimmglow
