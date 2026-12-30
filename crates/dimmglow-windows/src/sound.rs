@@ -382,6 +382,10 @@ mod tests {
             unsafe {
                 let size = self.client.GetBufferSize().unwrap();
                 let frames = size - self.client.GetCurrentPadding().unwrap();
+                if frames == 0 {
+                    // The buffer is full: there is nowhere to write.
+                    return;
+                }
                 let buffer = self.samples.GetBuffer(frames).unwrap().cast::<f32>();
                 slice::from_raw_parts_mut(buffer, frames as usize * self.channels)
                     .fill(Self::LEVEL);
@@ -406,6 +410,9 @@ mod tests {
         let Some(whisper) = Whisper::play() else {
             return;
         };
+        // The second time, the buffer is still full.
+        whisper.go_on();
+        whisper.go_on();
         let own = name(std::process::id()).unwrap();
         let mut ear = Ear::default();
         let start = Instant::now();
